@@ -794,6 +794,8 @@ export component MainWindow inherits Window {
     in-out property <string> lan-remote-port: "52888";
     in-out property <bool> lan-password-pending;
     in-out property <bool> lan-connecting;
+    // KeyVault Client can supply the password: allow connecting with an empty one.
+    in property <bool> keyvault-available;
     in-out property <int> lan-retry-after;
     in-out property <string> lan-access-password;
     in-out property <bool> lan-remember-password;
@@ -819,7 +821,7 @@ export component MainWindow inherits Window {
     in-out property <string> lan-prompt-endpoint;
     function submit-connection-password() {
         if root.lan-open {
-            if root.lan-connecting || root.lan-retry-after > 0 || (root.lan-access-password.character-count != 6 && !root.entering-invite) { return; }
+            if root.lan-connecting || root.lan-retry-after > 0 || (root.lan-access-password.character-count != 6 && !root.entering-invite && !(root.keyvault-available && root.lan-access-password == "")) { return; }
             root.lan-connect(root.lan-remote-address, root.lan-remote-port, root.lan-access-password, !root.entering-invite && root.lan-remember-password);
             root.lan-access-password = "";
         } else { root.connection-submit-password(root.connection-password, !root.entering-invite && root.connection-remember-password); }
@@ -3340,7 +3342,7 @@ export component MainWindow inherits Window {
                     width: min(root.lan-open && root.lan-key-change != "" ? parent.trust-space - parent.fingerprint-width : parent.pair-limit,
                         max(112px, self.content-width));
                     primary: true; text: root.lan-open && root.lan-key-change != "" ? GalleryStrings.texts[223] : root.entering-invite ? UiStrings.connect : UiStrings.ok;
-                    enabled: !root.lan-open ? (root.connection-password.character-count > 0 && (root.connection-password.character-count <= 6 || root.entering-invite)) : (root.lan-retry-after == 0 && (root.lan-access-password.character-count == 6 || root.entering-invite));
+                    enabled: !root.lan-open ? (root.connection-password.character-count > 0 && (root.connection-password.character-count <= 6 || root.entering-invite)) : (root.lan-retry-after == 0 && (root.lan-access-password.character-count == 6 || root.entering-invite || (root.keyvault-available && root.lan-access-password == "")));
                     clicked => { root.submit-connection-password(); }
                 }
                 if !root.prompt-password-required && !root.prompt-pending: WorkbenchButton {

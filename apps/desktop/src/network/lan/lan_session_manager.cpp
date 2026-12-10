@@ -740,6 +740,13 @@ void SessionManager::FinishPasswordChange() {
         if (s->incoming && !s->authorized && s->epoch != epoch_)
           Fail(s, "CredentialsChanged");
       interface_check_ = {};  // Start listening as soon as credentials are ready.
+      if (hooks_.password_committed) {
+        try {
+          hooks_.password_committed(access_password_);
+        } catch (const std::exception& e) {
+          hooks_.error(e.what());
+        }
+      }
     } else
       Wipe(password);
   } catch (const std::exception& e) {

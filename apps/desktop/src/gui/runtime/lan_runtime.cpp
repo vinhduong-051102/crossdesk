@@ -183,12 +183,31 @@ void GuiRuntime::InitializeLan() {
     } else if (auto props = FindRemoteSession(session->key))
       CloseRemoteSession(props);
   };
+  keyvault_config_ = keyvault::LoadConfig(path_manager_->GetConfigPath());
+  // The unattended host runs before anyone signs in, when KeyVault Client is
+  // not running; the signed-in desktop keeps the shared profile in sync.
+  const bool keyvault_host_sync =
+      keyvault_config_.enabled && keyvault_config_.host_sync && !unattended_host_;
+  hooks.password_committed = [this](const std::string& password) {
+    if (keyvault_sync_) keyvault_sync_->OnPasswordCommitted(password);
+  };
   try {
     lan_ = std::make_unique<lan::SessionManager>(
         LanDirectory(), std::move(hooks));
   } catch (const std::exception& error) {
     lan_error_ = error.what();
     LOG_ERROR("LAN initialization failed: {}", error.what());
+  }
+  if (lan_ && keyvault_host_sync) {
+    try {
+      keyvault_sync_ = std::make_unique<keyvault::HostPasswordSync>(
+          keyvault_config_, path_manager_->GetConfigPath());
+      // Empty while the first password is generated; the commit hook follows.
+      keyvault_sync_->Start(lan_->identity().ReadPassword());
+    } catch (const std::exception& error) {
+      keyvault_sync_.reset();
+      LOG_ERROR("KeyVault host sync could not start: {}", error.what());
+    }
   }
 }
 void GuiRuntime::ApplyLanSettings() {
@@ -224,9 +243,11 @@ bool GuiRuntime::LanAvailable() const {
 }
 void GuiRuntime::TickLan() {
   if (lan_) lan_->Tick();
+  TickKeyVault();
   if (lan_ && lan_stopping_ && lan_->Quiescent()) {
     // Drain async authentication, media preparation and callbacks before
     // releasing the manager. A quick off/on waits here before rebinding.
+    keyvault_sync_.reset();
     lan_.reset();
     lan_stopping_ = false;
     if (!unattended_host_) InitializeLan();
@@ -272,6 +293,50 @@ void GuiRuntime::ConnectLan(const std::string& address, unsigned port,
     lan_error_ = error.what();
   }
 }
+void GuiRuntime::TickKeyVault() {
+  // Host: apply a password that was changed in KeyVault.
+  if (keyvault_sync_ && LanAvailable() && !lan_->password_pending()) {
+    if (auto password = keyvault_sync_->TakePasswordToApply()) {
+      try {
+        lan_->SetPassword(std::move(password->value));
+        LOG_INFO("KeyVault: applied the access password stored in KeyVault");
+      } catch (const std::exception& error) {
+        LOG_ERROR("KeyVault: cannot apply the access password: {}", error.what());
+      }
+    }
+  }
+  // Controller: finish a connection that waited for a KeyVault password.
+  if (!keyvault_connect_) return;
+  auto result = keyvault_connect_->fetch->Take();
+  if (!result) return;
+  auto request = std::move(*keyvault_connect_);
+  keyvault_connect_.reset();
+  if (!result->error.empty() || result->password.empty()) {
+    lan_error_ = "KeyVault: " + (result->error.empty() ? std::string("no password") : result->error);
+    return;
+  }
+  lan_error_.clear();
+  ConnectLan(request.address, request.port, std::move(result->password.value),
+             request.remember, request.background);
+}
+
+bool GuiRuntime::ConnectLanWithKeyVault(const std::string& address, unsigned port,
+                                        bool remember_password, bool background) {
+  if (!keyvault_config_.enabled || !keyvault_config_.controller_fetch) return false;
+  if (keyvault_connect_) return true;  // a lookup is already waiting
+  KeyVaultConnect request;
+  request.fetch = std::make_unique<keyvault::PasswordFetch>(
+      keyvault_config_, path_manager_->GetConfigPath(), address);
+  request.address = address;
+  request.port = port;
+  request.remember = remember_password;
+  request.background = background;
+  keyvault_connect_ = std::move(request);
+  lan_error_.clear();
+  LOG_INFO("KeyVault: requesting the password of {}", lan::NormalizeAddress(address));
+  return true;
+}
+
 std::shared_ptr<PeerEventHandler> GuiRuntime::ControllerEvents(
     const std::string& id) {
   std::shared_lock lock(remote_sessions_mutex_);

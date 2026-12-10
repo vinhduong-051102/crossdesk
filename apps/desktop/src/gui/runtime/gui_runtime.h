@@ -13,6 +13,7 @@
 #include <deque>
 #include <future>
 #include <memory>
+#include <optional>
 #include <string>
 
 #if defined(_WIN32) || (defined(__linux__) && !defined(__OHOS__))
@@ -30,6 +31,7 @@ namespace crossdesk::unlock { struct HostExchange; }
 #include "features/settings/settings_manager.h"
 #include "features/settings/remote_display_settings_store.h"
 #include "network/lan/lan_session_manager.h"
+#include "keyvault/keyvault_sync.h"
 #include "privacy_controller.h"
 #include "runtime/gui_state.h"
 #include "runtime/disconnect_lock_policy.h"
@@ -84,6 +86,22 @@ class GuiRuntime : protected gui_detail::GuiState {
   std::unique_ptr<lan::SessionManager> lan_;
   std::string lan_error_, lan_expected_key_;
   bool lan_saved_password_ = false;
+
+  // KeyVault Client integration (keyvault.json in the config directory).
+  keyvault::Config keyvault_config_;
+  std::unique_ptr<keyvault::HostPasswordSync> keyvault_sync_;
+  struct KeyVaultConnect {
+    std::unique_ptr<keyvault::PasswordFetch> fetch;
+    std::string address;
+    unsigned port = 0;
+    bool remember = false, background = false;
+  };
+  std::optional<KeyVaultConnect> keyvault_connect_;
+  // Starts a KeyVault lookup for an empty password; ConnectLan follows when it
+  // completes. Returns false if KeyVault lookups are disabled.
+  bool ConnectLanWithKeyVault(const std::string& address, unsigned port,
+                              bool remember_password, bool background);
+  void TickKeyVault();
 
   struct CloudInviteState {
     std::mutex mutex;

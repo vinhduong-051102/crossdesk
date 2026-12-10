@@ -2677,6 +2677,7 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
     }
   });
   main->on_lan_cancel_connect([this, main] {
+    keyvault_connect_.reset();  // its detached lookup finishes on its own
     if (lan_ && lan_connecting_) lan_->Close(lan_connecting_);
     lan_connecting_.reset();
     main->set_lan_connecting(false);
@@ -2687,7 +2688,16 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
                               slint::SharedString port,
                               slint::SharedString password, bool remember) {
     try {
-      ConnectLan(std::string(address), lan::ParsePort(std::string(port)),
+      const auto lan_port = lan::ParsePort(std::string(port));
+      // An empty password asks KeyVault Client; ConnectLan runs when it answers.
+      if (password.empty() && LanAvailable() &&
+          ConnectLanWithKeyVault(std::string(address), lan_port, remember,
+                                 main->get_gallery_mode())) {
+        main->set_lan_connecting(true);
+        main->set_lan_message("");
+        return;
+      }
+      ConnectLan(std::string(address), lan_port,
                  std::string(password), remember, main->get_gallery_mode());
       if (lan_connecting_) main->set_lan_key_change("");
     } catch (const std::exception& error) {
@@ -3708,7 +3718,8 @@ void GuiApplication::Tick() {
       }
       lan_connecting_.reset();
     }
-    lan_dialog->set_lan_connecting(lan_connecting_ != nullptr);
+    lan_dialog->set_lan_connecting(lan_connecting_ != nullptr || keyvault_connect_.has_value());
+    lan_dialog->set_keyvault_available(keyvault_config_.enabled && keyvault_config_.controller_fetch);
     int retry_after = 0;
     if (lan_dialog->get_lan_open()) {
       try {

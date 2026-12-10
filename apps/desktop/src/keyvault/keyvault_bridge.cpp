@@ -1,0 +1,240 @@
+#include "keyvault/keyvault_bridge.h"
+
+#include <httplib.h>
+#include <openssl/crypto.h>
+
+#include <algorithm>
+#include <cstdio>
+#include <fstream>
+#include <iterator>
+#include <system_error>
+
+#include "common/credential_store.h"
+#include "network/lan/lan_identity.h"
+#include "rd_log.h"
+
+namespace crossdesk::keyvault {
+namespace {
+// login_get waits for the user for up to 60 seconds in KeyVault Client.
+constexpr int kReadTimeoutSec = 75;
+constexpr size_t kMaxTokenSize = 512;
+constexpr size_t kMaxResponseSize = 1 << 20;
+
+void Cleanse(std::string& text) {
+  if (!text.empty()) OPENSSL_cleanse(text.data(), text.size());
+  text.clear();
+}
+
+std::string Trim(std::string text) {
+  const auto not_space = [](unsigned char c) { return !std::isspace(c); };
+  text.erase(text.begin(), std::find_if(text.begin(), text.end(), not_space));
+  text.erase(std::find_if(text.rbegin(), text.rend(), not_space).base(), text.end());
+  return text;
+}
+
+std::string Lower(std::string text) {
+  std::transform(text.begin(), text.end(), text.begin(),
+                 [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+  return text;
+}
+
+bool HasString(const nlohmann::json& list, const std::string& wanted) {
+  if (!list.is_array()) return false;
+  const auto target = Lower(wanted);
+  return std::any_of(list.begin(), list.end(), [&](const nlohmann::json& item) {
+    return item.is_string() && Lower(item.get<std::string>()) == target;
+  });
+}
+
+// Reads <config>/keyvault.token once, moves it into the credential store and
+// removes the file. Returns the stored token.
+SecretString LoadToken(const std::filesystem::path& directory) {
+  using credential_store::Purpose;
+  credential_store::Secret stored;
+  if (credential_store::Load(Purpose::Connection, kTokenTarget, stored) && !stored.text.empty())
+    return SecretString(Trim(stored.text));
+
+  const auto file = directory / "keyvault.token";
+  std::error_code ec;
+  if (!std::filesystem::exists(file, ec)) return {};
+  std::ifstream in(file, std::ios::binary);
+  std::string raw((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  in.close();
+  SecretString token(Trim(raw));
+  Cleanse(raw);
+  if (token.empty() || token.value.size() > kMaxTokenSize) {
+    LOG_WARN("KeyVault: ignoring invalid keyvault.token");
+    return {};
+  }
+  credential_store::Secret secret;
+  secret.text = token.value;
+  if (credential_store::Save(Purpose::Connection, kTokenTarget, secret)) {
+    std::filesystem::remove(file, ec);
+    LOG_INFO("KeyVault: token imported into the credential store");
+  } else {
+    LOG_WARN("KeyVault: credential store unavailable, keeping keyvault.token on disk");
+  }
+  return token;
+}
+}  // namespace
+
+SecretString& SecretString::operator=(SecretString&& other) noexcept {
+  if (this != &other) {
+    Clear();
+    value = std::move(other.value);
+  }
+  return *this;
+}
+SecretString::~SecretString() { Clear(); }
+void SecretString::Clear() { Cleanse(value); }
+
+Config LoadConfig(const std::filesystem::path& config_directory) {
+  Config config;
+  const auto file = config_directory / "keyvault.json";
+  std::error_code ec;
+  if (!std::filesystem::exists(file, ec)) return config;
+  try {
+    std::ifstream in(file);
+    const auto j = nlohmann::json::parse(in);
+    config.enabled = j.value("enabled", false);
+    const int port = j.value("port", static_cast<int>(kDefaultPort));
+    if (port > 0 && port < 65536) config.port = static_cast<unsigned>(port);
+    config.host_address = lan::NormalizeAddress(j.value("host_address", std::string{}));
+    config.interval_sec = std::clamp(j.value("interval_sec", 300), 30, 24 * 3600);
+    config.host_sync = j.value("host_sync", true);
+    config.controller_fetch = j.value("controller_fetch", true);
+  } catch (const std::exception& error) {
+    LOG_WARN("KeyVault: cannot read keyvault.json: {}", error.what());
+    config.enabled = false;
+  }
+  return config;
+}
+
+Client::Client(const std::filesystem::path& config_directory, unsigned port)
+    : port_(port), token_(LoadToken(config_directory)) {}
+
+nlohmann::json Client::CallTool(const std::string& name, const nlohmann::json& arguments) {
+  if (token_.empty()) throw Error(Error::Unauthorized, "KeyVault token is not configured");
+  httplib::Client http("127.0.0.1", static_cast<int>(port_));
+  http.set_connection_timeout(3);
+  http.set_read_timeout(kReadTimeoutSec);
+  http.set_write_timeout(10);
+  http.set_keep_alive(false);
+
+  const nlohmann::json request = {
+      {"jsonrpc", "2.0"},
+      {"id", next_id_++},
+      {"method", "tools/call"},
+      {"params", {{"name", name}, {"arguments", arguments}}}};
+  std::string body = request.dump();
+  std::string authorization = "Bearer " + token_.value;
+  httplib::Headers headers = {{"Authorization", authorization}};
+  auto result = http.Post("/mcp", headers, body, "application/json");
+  Cleanse(authorization);
+  Cleanse(body);  // may contain a password for login_upsert
+
+  if (!result)
+    throw Error(Error::Unavailable,
+                "KeyVault Client is not reachable on 127.0.0.1:" + std::to_string(port_) +
+                    " (" + httplib::to_string(result.error()) + ")");
+  if (result->status == 401) throw Error(Error::Unauthorized, "KeyVault rejected the token");
+  if (result->status != 200)
+    throw Error(Error::Unavailable, "KeyVault HTTP " + std::to_string(result->status));
+  if (result->body.size() > kMaxResponseSize) throw Error(Error::Invalid, "KeyVault response too large");
+
+  nlohmann::json response;
+  try {
+    response = nlohmann::json::parse(result->body);
+  } catch (const std::exception&) {
+    Cleanse(result->body);
+    throw Error(Error::Invalid, "KeyVault returned invalid JSON");
+  }
+  Cleanse(result->body);
+  if (response.contains("error")) {
+    const auto& e = response["error"];
+    throw Error(Error::Invalid, "KeyVault: " + e.value("message", std::string("RPC error")));
+  }
+  const auto& r = response.value("result", nlohmann::json::object());
+  const auto& content = r.value("content", nlohmann::json::array());
+  std::string text = content.is_array() && !content.empty() && content[0].is_object()
+                         ? content[0].value("text", std::string{})
+                         : std::string{};
+  if (r.value("isError", false)) {
+    // KeyVault Client >= 1.6 adds a machine readable "code" to tool errors.
+    const auto code = r.value("code", std::string{});
+    const auto kind = code == "denied"      ? Error::Denied
+                      : code == "not_found" ? Error::NotFound
+                      : code == "not_ready" ? Error::Unavailable
+                                            : Error::Invalid;
+    throw Error(kind, "KeyVault: " + text);
+  }
+  try {
+    auto parsed = nlohmann::json::parse(text);
+    Cleanse(text);
+    response.clear();
+    return parsed;
+  } catch (const std::exception&) {
+    Cleanse(text);
+    throw Error(Error::Invalid, "KeyVault returned an unexpected tool result");
+  }
+}
+
+HostEntry Client::FindHost(const std::string& address) {
+  const auto wanted = lan::NormalizeAddress(address);
+  const auto result = CallTool("logins_search", {{"query", wanted}, {"agent", kAgentName}});
+  std::vector<HostEntry> found;
+  for (const auto& item : result.value("logins", nlohmann::json::array())) {
+    if (!item.is_object()) continue;
+    if (!HasString(item.value("apps", nlohmann::json::array()), kHostTag)) continue;
+    if (!HasString(item.value("hosts", nlohmann::json::array()), wanted)) continue;
+    found.push_back({item.value("id", std::string{}), item.value("title", std::string{}),
+                     item.value("username", std::string{})});
+  }
+  if (found.empty()) throw Error(Error::NotFound, "KeyVault has no CrossDesk login for " + wanted);
+  if (found.size() > 1)
+    throw Error(Error::Ambiguous, "KeyVault has several CrossDesk logins for " + wanted);
+  return found.front();
+}
+
+SecretString Client::GetPassword(const std::string& entry_id, const std::string& reason) {
+  auto result = CallTool("login_get", {{"id", entry_id}, {"agent", kAgentName}, {"reason", reason}});
+  SecretString password(result.value("password", std::string{}));
+  if (result.contains("password") && result["password"].is_string()) {
+    auto& field = result["password"].get_ref<std::string&>();
+    Cleanse(field);
+  }
+  if (!lan::ValidPassword(password.value))
+    throw Error(Error::Invalid, "KeyVault password is not a valid CrossDesk LAN password (6 letters or digits)");
+  return password;
+}
+
+std::string Client::StoreHostPassword(const std::string& address, const std::string& title,
+                                      const std::string& username, const std::string& password,
+                                      const std::string& reason) {
+  if (!lan::ValidPassword(password)) throw Error(Error::Invalid, "Invalid CrossDesk LAN password");
+  nlohmann::json args = {{"agent", kAgentName},
+                         {"reason", reason},
+                         {"app", kHostTag},
+                         {"hosts", nlohmann::json::array({lan::NormalizeAddress(address)})},
+                         {"title", title},
+                         {"username", username},
+                         {"password", password}};
+  const auto result = CallTool("login_upsert", args);
+  if (args.contains("password")) Cleanse(args["password"].get_ref<std::string&>());
+  return result.value("id", std::string{});
+}
+
+bool IsTailscaleAddress(const std::string& address) {
+  unsigned a = 0, b = 0, c = 0, d = 0;
+  char tail = 0;
+  if (std::sscanf(address.c_str(), "%u.%u.%u.%u%c", &a, &b, &c, &d, &tail) != 4) return false;
+  return a == 100 && b >= 64 && b <= 127 && c <= 255 && d <= 255;
+}
+
+std::string DetectTailscaleAddress() {
+  for (const auto& item : lan::LocalIpInterfaces(false))
+    if (IsTailscaleAddress(item.address)) return item.address;
+  return {};
+}
+
+}  // namespace crossdesk::keyvault

@@ -76,6 +76,9 @@ class SessionManager {
     std::function<std::function<Prepared()>(const SessionPtr&)> prepare;
     std::function<void(const SessionPtr&)> attached, connected, closed;
     std::function<void(const std::string&)> error, diagnostic;
+    // Called on the manager after a new access password has been saved
+    // (reset, manual change or first generation). Must not block.
+    std::function<void(const std::string&)> password_committed;
   };
   SessionManager(std::filesystem::path directory, Hooks hooks);
   // Outgoing-only. The caller owns the registered peer and closes it after
