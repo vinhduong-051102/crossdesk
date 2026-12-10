@@ -228,6 +228,8 @@ jobs:
   # macOS
   build-macos:
     name: Build on macOS
+    # Needs the upstream signing secrets / toolchains; forks publish Windows and Linux only.
+    if: github.repository == 'kunkundi/crossdesk'
     needs: prepare-version
     runs-on: ${{ matrix.runner }}
     env:
@@ -401,6 +403,8 @@ jobs:
   # iOS (also available as a standalone workflow)
   build-ios:
     name: Build iOS
+    # Needs the upstream signing secrets / toolchains; forks publish Windows and Linux only.
+    if: github.repository == 'kunkundi/crossdesk'
     uses: ./.github/workflows/build-ios.yml
     with:
       patch: ${{ inputs.patch || '0' }}
@@ -410,6 +414,8 @@ jobs:
   # Android (also available as a standalone workflow)
   build-android:
     name: Build Android
+    # Needs the upstream signing secrets / toolchains; forks publish Windows and Linux only.
+    if: github.repository == 'kunkundi/crossdesk'
     uses: ./.github/workflows/build-android.yml
     with:
       patch: ${{ inputs.patch || '0' }}
@@ -419,6 +425,8 @@ jobs:
   # HarmonyOS PC and phone/tablet (also available as a standalone workflow)
   build-harmony:
     name: Build HarmonyOS
+    # Needs the upstream signing secrets / toolchains; forks publish Windows and Linux only.
+    if: github.repository == 'kunkundi/crossdesk'
     uses: ./.github/workflows/build-harmony.yml
     permissions:
       contents: read
@@ -586,7 +594,7 @@ jobs:
   sign-android:
     name: Sign Android release
     needs: build-android
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: github.repository == 'kunkundi/crossdesk' && (startsWith(github.ref, 'refs/tags/v'))
     uses: ./.github/workflows/sign-android.yml
     with:
       version: ${{ needs.build-android.outputs.version }}
@@ -599,7 +607,7 @@ jobs:
   release:
     name: Publish Release
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: [prepare-version, build-linux, build-macos, build-ios, build-android, sign-android, build-windows]
+    needs: [prepare-version, build-linux, build-windows]
     runs-on: ubuntu-latest
     concurrency:
       group: publish-release-metadata
@@ -635,12 +643,7 @@ jobs:
 
           Source for these binaries: [${GITHUB_REF_NAME}](https://github.com/${GITHUB_REPOSITORY}/tree/${GITHUB_SHA}).
           Clone that version with recursive submodules. The repository includes the build scripts and dependency patches.
-          [iOS source, modification and rebuild instructions](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_SHA}/apps/ios/README.md).
-          Sign the unsigned iOS IPA with your own development identity before installing it on a device.
-          The iOS ZIP includes debug symbols, the exact source revision and the third-party source catalog with archive checksums.
-          [Android source and rebuild instructions](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_SHA}/apps/android/README.md).
-          The Android arm64 Release APK is signed with the CrossDesk publishing key and can be installed directly.
-          It includes the exact application and MiniRTC revisions, license documents and native build recipes.
+          This fork publishes Windows and Linux builds only, with KeyVault password sync and updates from this repository.
 
           ## Linux packages
 
@@ -650,27 +653,23 @@ jobs:
           The packages replace each other and preserve user settings. Installation does not switch your default desktop or start a virtual session.
           [Linux setup and switching packages](https://github.com/${GITHUB_REPOSITORY}/blob/${GITHUB_SHA}/docs/HEADLESS_EN.md).
 
-          ## Code signing policy
+          ## Code signing
 
-          Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
+          Windows installers in this fork are not Authenticode-signed; SmartScreen may warn on first install.
+          In-app updates are verified with this repository's Ed25519 update key and SHA-256.
           EOF
 
       - name: Rename artifacts
         env:
           VERSION: ${{ needs.prepare-version.outputs.version }}
-          IOS_PACKAGE: crossdesk-ios-arm64-unsigned-${{ needs.build-ios.outputs.version }}
         run: |
           mkdir -p release
-          cp artifacts/crossdesk-macos-x64-${{ needs.prepare-version.outputs.version }}/* release/crossdesk-macos-x64-${{ needs.prepare-version.outputs.version }}.pkg
-          cp artifacts/crossdesk-macos-arm64-${{ needs.prepare-version.outputs.version }}/* release/crossdesk-macos-arm64-${{ needs.prepare-version.outputs.version }}.pkg
           for ARCH in amd64 arm64; do
             for PACKAGE in crossdesk crossdesk-virtual-desktop-xfce; do
               FILE="${PACKAGE}-linux-${ARCH}-${{ needs.prepare-version.outputs.version }}.deb"
               cp "artifacts/crossdesk-linux-${ARCH}-${{ needs.prepare-version.outputs.version }}/${FILE}" "release/${FILE}"
             done
           done
-          cp "artifacts/${IOS_PACKAGE}/${IOS_PACKAGE}".{zip,ipa} release/
-          cp artifacts/crossdesk-android-arm64-${{ needs.build-android.outputs.version }}/*.apk release/crossdesk-android-arm64-${{ needs.build-android.outputs.version }}.apk
           for ARCH in x64 x86; do
             INSTALLER="crossdesk-win-${ARCH}-${VERSION}"
             PORTABLE="crossdesk-win-${ARCH}-portable-${VERSION}"
