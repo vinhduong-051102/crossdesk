@@ -1,0 +1,2 @@
+"NSLocalNetworkUsageDescription" = "CrossDesk dùng mạng cục bộ để tìm và thiết lập kết nối điều khiển từ xa P2P gốc.";
+"NSMicrophoneUsageDescription" = "Khi bật chia sẻ, CrossDesk sẽ gửi âm thanh từ micro này đến máy tính đang kết nối.";

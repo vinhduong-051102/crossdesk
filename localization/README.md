@@ -1,6 +1,6 @@
 # CrossDesk 界面本地化
 
-桌面端和 Android、iOS、HarmonyOS 移动端支持以下 12 种界面语言：
+桌面端和 Android、iOS、HarmonyOS 移动端支持以下 13 种界面语言：
 
 | 语言 | 标识 |
 | --- | --- |
@@ -16,6 +16,7 @@
 | Português (Brasil) | `pt-BR` |
 | Türkçe | `tr` |
 | עברית | `he` |
+| Tiếng Việt | `vi` |
 
 ## 语言选择
 
