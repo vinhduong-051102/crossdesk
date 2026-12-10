@@ -14,7 +14,8 @@
 
 namespace crossdesk {
 
-inline constexpr char kUpdateServerHost[] = "version.crossdesk.cn";
+// Shown in certificate errors; the manifest lives on GitHub Releases.
+inline constexpr char kUpdateServerHost[] = "github.com";
 enum class UpdateCheckError { Failed, CertificateVerification };
 using UpdateCheckResult = std::variant<UpdateCheckError, VersionInfo>;
 

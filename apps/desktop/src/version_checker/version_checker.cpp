@@ -11,6 +11,7 @@
 
 #include "rd_log.h"
 #include "linux_update_download.h"
+#include "updater/update_source.h"
 #ifndef __OHOS__
 #include "updater/update_core.h"
 #include "updater/update_platform.h"
@@ -116,7 +117,7 @@ UpdateCheckResult ParseManifest(const std::string& body) {
 #if defined(__OHOS__)
       // A Linux package cannot be installed by Harmony's package manager.
       // Until the manifest has a Harmony artifact, use the release website.
-      info->download_url = "https://crossdesk.cn";
+      info->download_url = updater::ReleasesPage();
 #elif defined(__linux__)
       std::string architecture;
 #if defined(__x86_64__)
@@ -142,7 +143,7 @@ UpdateCheckResult ParseManifest(const std::string& body) {
       info->download_url = updater::DownloadUrl(manifest.dump(), platform, info->version);
 #endif
 #if !CROSSDESK_PORTABLE
-      if (updater::DownloadUrl(manifest.dump(), platform, info->version) != "https://crossdesk.cn")
+      if (updater::DownloadUrl(manifest.dump(), platform, info->version) != updater::ReleasesPage())
         info->update_envelope = updater::SignedDownload(manifest.dump(), platform);
 #endif
 #endif
@@ -163,7 +164,7 @@ UpdateCheckResult CheckUpdateViaProxy(const HttpProxyRoute& proxy) {
   if (!proxy.valid) return UpdateCheckError::Failed;
   if (proxy.url.empty()) return CheckUpdate();
   std::string body;
-  const auto result = GetViaProxy(proxy, std::string("https://") + kUpdateServerHost + "/version.json",
+  const auto result = GetViaProxy(proxy, updater::ManifestUrl(),
       true, 15, [&](const char* bytes, size_t n) {
         if (n > 1024 * 1024 - body.size()) return false;
         body.append(bytes, n);
@@ -175,19 +176,20 @@ UpdateCheckResult CheckUpdateViaProxy(const HttpProxyRoute& proxy) {
 }
 
 UpdateCheckResult CheckUpdate() {
-  httplib::Client cli(std::string("https://") + kUpdateServerHost);
+  httplib::Client cli(updater::kUpdateOrigin);
 
   cli.set_connection_timeout(5);
   cli.set_read_timeout(5);
   cli.set_write_timeout(5);
-  cli.set_max_timeout(std::chrono::seconds(15));
+  // GitHub redirects to its asset storage before serving version.json.
+  cli.set_max_timeout(std::chrono::seconds(20));
   cli.set_follow_location(true);
 
 #if defined(CPPHTTPLIB_OPENSSL_SUPPORT) && defined(__linux__)
   ConfigureLinuxCaCerts(&cli);
 #endif
 
-  auto res = cli.Get("/version.json");
+  auto res = cli.Get(updater::ManifestPath());
   if (res) {
     if (res->status == 200) {
       return ParseManifest(res->body);

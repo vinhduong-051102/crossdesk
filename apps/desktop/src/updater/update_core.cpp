@@ -1,4 +1,5 @@
 #include "updater/update_core.h"
+#include "updater/update_source.h"
 
 #include <app_version.h>
 #include <httplib.h>
@@ -23,7 +24,6 @@
 namespace crossdesk::updater {
 namespace {
 constexpr std::uint64_t kMaxPackageSize = 2ULL * 1024 * 1024 * 1024;
-constexpr const char* kDownloadOrigin = "https://downloads.crossdesk.cn";
 
 std::string Hex(const unsigned char* data, std::size_t length) {
   constexpr char digits[] = "0123456789abcdef";
@@ -104,7 +104,7 @@ Artifact VerifyEnvelope(const std::string& envelope, const std::string& public_k
     throw std::runtime_error("Update platform/version does not match this installation");
   if (!artifact.size || artifact.size > kMaxPackageSize ||
       artifact.filename != ExpectedFilename(platform, artifact.version) ||
-      artifact.url != std::string(kDownloadOrigin) + "/" + artifact.filename)
+      artifact.url != ReleaseAssetUrl(artifact.version, artifact.filename))
     throw std::runtime_error("Invalid update package metadata");
   Unhex(artifact.sha256, 32);
   return artifact;
@@ -150,11 +150,11 @@ std::string DownloadUrl(const std::string& manifest, const std::string& platform
   try {
     const auto download = nlohmann::json::parse(manifest).at("downloads").at(platform);
     const auto filename = ExpectedFilename(platform, version);
-    const auto url = std::string(kDownloadOrigin) + "/" + filename;
+    const auto url = ReleaseAssetUrl(version, filename);
     if (download.at("version") == version && download.at("filename") == filename &&
         download.at("url") == url) return url;
   } catch (const std::exception&) {}
-  return "https://crossdesk.cn";
+  return ReleasesPage();
 }
 
 std::string SignedDownload(const std::string& manifest, const std::string& platform) {
@@ -194,12 +194,13 @@ void VerifyPackage(const fs::path& file, const Artifact& artifact) {
 void DownloadPackage(const Artifact& artifact, const fs::path& destination,
                      std::atomic<int>& progress, const std::atomic<bool>& cancel, const HttpProxyRoute& proxy) {
   if (!proxy.valid) throw std::runtime_error("Update proxy configuration unavailable");
-  httplib::Client client(kDownloadOrigin);
+  httplib::Client client(kUpdateOrigin);
   client.set_connection_timeout(10);
   client.set_read_timeout(30);
   client.set_write_timeout(10);
   client.set_max_timeout(std::chrono::minutes(30));
-  client.set_follow_location(false);
+  // GitHub redirects release downloads to its asset storage host.
+  client.set_follow_location(true);
 #if defined(__linux__)
   for (const char* bundle : {"/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt"}) {
     if (fs::exists(bundle)) { client.set_ca_cert_path(bundle); break; }
@@ -217,11 +218,11 @@ void DownloadPackage(const Artifact& artifact, const fs::path& destination,
   };
   bool success;
   if (proxy.url.empty()) {
-    const auto response = client.Get(("/" + artifact.filename).c_str(),
+    const auto response = client.Get(ReleaseAssetPath(artifact.version, artifact.filename).c_str(),
         [&](const httplib::Response& headers) { return headers.status == 200 && !cancel.load(); }, receive);
     success = response && response->status == 200;
   } else {
-    success = GetViaProxy(proxy, artifact.url, false, 1800, receive, [&] { return cancel.load(); }).ok;
+    success = GetViaProxy(proxy, artifact.url, true, 1800, receive, [&] { return cancel.load(); }).ok;
   }
   file.close();
   if (!success || !file || received != artifact.size || cancel.load())

@@ -6,16 +6,16 @@ on:
   workflow_dispatch:
     inputs:
       source_tag:
-        description: "Existing version tag whose assets and metadata should be uploaded to the server."
+        description: "Existing version tag whose assets should be described by a newly signed version.json."
         required: true
         type: string
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
   update-version-json:
-    name: Upload release downloads and update version.json
+    name: Sign version.json and attach it to the GitHub release
     if: github.event_name == 'workflow_dispatch' || (github.event.release.tag_name != 'latest' && !github.event.release.prerelease)
     runs-on: ubuntu-24.04
     concurrency:
@@ -51,39 +51,36 @@ jobs:
           gh release download "${RELEASE_TAG}" --repo "${GITHUB_REPOSITORY}" \
             --pattern 'crossdesk-*' --dir release
 
-      - name: Upload release assets to download server
-        uses: burnett01/rsync-deployments@5.2
-        with:
-          switches: -avzr --progress --exclude=*.ipa
-          path: release/
-          remote_path: /var/www/html/downloads/
-          remote_host: ${{ secrets.SERVER_HOST }}
-          remote_user: ${{ secrets.SERVER_USER }}
-          remote_key: ${{ secrets.SERVER_KEY }}
-
       - name: Download current version.json
         shell: bash
         run: |
-          curl --fail --silent --show-error --retry 3 --max-time 30 \
-            -H 'Cache-Control: no-cache' \
-            https://version.crossdesk.cn/version.json -o current-version.json
+          # Start from this release's own version.json when re-running, else the newest one.
+          echo '{"downloads": {}}' > current-version.json
+          for tag in "${RELEASE_TAG}" $(gh release list --repo "${GITHUB_REPOSITORY}" --exclude-drafts \
+                         --exclude-pre-releases --limit 30 --json tagName --jq '.[].tagName'); do
+            if gh release download "${tag}" --repo "${GITHUB_REPOSITORY}" --pattern version.json \
+                 --output current-version.json --clobber 2>/dev/null; then
+              echo "Merging version.json from ${tag}"
+              break
+            fi
+          done
 
       - name: Verify public downloads and merge release metadata
         shell: bash
         env:
           CROSSDESK_UPDATE_PUBLIC_KEY: ${{ vars.CROSSDESK_UPDATE_PUBLIC_KEY }}
           CROSSDESK_UPDATE_PRIVATE_KEY: ${{ secrets.CROSSDESK_UPDATE_PRIVATE_KEY }}
+          CROSSDESK_RELEASE_REPO: ${{ github.repository }}
         run: |
           python3 .github/scripts/update_version_manifest.py \
             --current current-version.json --output version.json --artifacts release --verify-downloads \
             --release-json release.json
 
-      - name: Upload version.json to server
-        uses: burnett01/rsync-deployments@5.2
-        with:
-          switches: -avzr
-          path: version.json
-          remote_path: /var/www/html/version/
-          remote_host: ${{ secrets.SERVER_HOST }}
-          remote_user: ${{ secrets.SERVER_USER }}
-          remote_key: ${{ secrets.SERVER_KEY }}
+      - name: Attach version.json to the releases
+        shell: bash
+        run: |
+          gh release upload "${RELEASE_TAG}" version.json --repo "${GITHUB_REPOSITORY}" --clobber
+          # Clients read releases/latest/download/version.json; keep the 'latest' release current.
+          if [[ "${RELEASE_TAG}" == v* ]] && gh release view latest --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload latest version.json --repo "${GITHUB_REPOSITORY}" --clobber
+          fi

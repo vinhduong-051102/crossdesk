@@ -45,7 +45,7 @@ class ManifestTest(unittest.TestCase):
                 self.assertEqual(result[key], value)
         self.assertEqual(result["downloads"]["windows-x64"], original["downloads"]["windows-x64"])
         self.assertEqual(result["downloads"]["android-arm64"]["url"],
-                         "https://downloads.crossdesk.cn/crossdesk-android-arm64-unsigned-v1.6.0-20261002.apk")
+                         "https://github.com/vinhduong-051102/crossdesk/releases/download/v1.6.0-20261002/crossdesk-android-arm64-unsigned-v1.6.0-20261002.apk")
         self.assertEqual(result["downloads"]["android-arm64"]["version"], "1.6.0-20261002")
         self.assertEqual(result["downloads"]["android-arm64"]["releaseDate"], "2026-10-02")
         self.assertNotIn("platforms", result)
@@ -100,7 +100,7 @@ class ManifestTest(unittest.TestCase):
         signed = self.files("crossdesk-android-arm64-v1.6.0-20261002.apk")
         result = self.merge("android-v1.6.0-20261002", signed, current)
         self.assertEqual(result["downloads"]["android-arm64"]["url"],
-                         "https://downloads.crossdesk.cn/crossdesk-android-arm64-v1.6.0-20261002.apk")
+                         "https://github.com/vinhduong-051102/crossdesk/releases/download/v1.6.0-20261002/crossdesk-android-arm64-v1.6.0-20261002.apk")
         self.assertEqual(result["version"], self.current["version"])
         self.assertEqual(result["downloads"]["windows-x64"], self.current["downloads"]["windows-x64"])
         self.assertNotIn("platforms", result)

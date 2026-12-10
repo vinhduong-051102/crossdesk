@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Merge a release's server downloads into the shared version.json."""
+"""Merge a release's GitHub downloads into the shared, signed version.json."""
 
 import argparse
 import datetime
@@ -16,7 +16,18 @@ import urllib.error
 import urllib.request
 
 
-DOWNLOAD_BASE = "https://downloads.crossdesk.cn/"
+# Packages are served from this repository's GitHub Releases. Desktop clients
+# accept exactly https://github.com/<repo>/releases/download/v<version>/<file>
+# (apps/desktop/src/updater/update_source.h).
+RELEASE_REPO = os.environ.get("CROSSDESK_RELEASE_REPO", "vinhduong-051102/crossdesk")
+
+
+def download_url(filename, version):
+    tag = os.environ.get("RELEASE_TAG") or ("v" + version)
+    # Mobile tags (ios-v*, android-v*) are passed through; desktop tags must match.
+    if not tag.startswith(("ios-", "android-")) and tag != "v" + version:
+        raise ValueError(f"Release tag {tag} does not match artifact version {version}")
+    return f"https://github.com/{RELEASE_REPO}/releases/download/{tag}/{filename}"
 ARTIFACTS = {
     "windows-x64": ("win-x64", "exe"),
     "windows-x86": ("win-x86", "exe"),
@@ -121,7 +132,7 @@ def artifact_downloads(directory):
                 # Older releases may retain their unsigned APK after adding a signed one.
                 if "-unsigned-" in path.name:
                     continue
-            downloads[key] = {"url": DOWNLOAD_BASE + path.name, "filename": path.name,
+            downloads[key] = {"url": download_url(path.name, metadata["version"]), "filename": path.name,
                               "version": metadata["version"], "releaseDate": metadata["releaseDate"]}
             with path.open("rb") as artifact:
                 hasher = hashlib.sha256()
@@ -132,7 +143,7 @@ def artifact_downloads(directory):
             if private_key and key.startswith(("windows-", "macos-", "linux-")) and "portable" not in key:
                 payload = json.dumps({
                     "schema": 1, "platform": key, "version": metadata["version"],
-                    "url": DOWNLOAD_BASE + path.name, "filename": path.name,
+                    "url": download_url(path.name, metadata["version"]), "filename": path.name,
                     "size": path.stat().st_size, "sha256": digest,
                 }, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
                 downloads[key]["update"] = sign_update(payload, private_key, public_key)
