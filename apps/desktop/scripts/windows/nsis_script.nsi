@@ -118,7 +118,7 @@ Section "MainSection"
     nsProcess::_FindProcess "$1"
     Pop $R0
     ${If} $R0 = 0  ;
-        MessageBox MB_ICONQUESTION|MB_YESNO "CrossDesk is running. Do you want to close it and continue the installation?" IDYES closeApp IDNO cancelInstall
+        MessageBox MB_ICONQUESTION|MB_YESNO "CrossDesk is running. Do you want to close it and continue the installation?" /SD IDYES IDYES closeApp IDNO cancelInstall
     ${Else}
         Goto installApp
     ${EndIf}
@@ -131,7 +131,7 @@ closeApp:
 
 cancelInstall:
     SetDetailsPrint both
-    MessageBox MB_ICONEXCLAMATION|MB_OK "Installation has been aborted."
+    MessageBox MB_ICONEXCLAMATION|MB_OK "Installation has been aborted." /SD IDOK
     Abort
 
 installApp:
@@ -236,7 +236,7 @@ Section "Uninstall"
     nsProcess::_FindProcess "$1"
     Pop $R0
     ${If} $R0 = 0
-        MessageBox MB_ICONQUESTION|MB_YESNO "CrossDesk is running. Do you want to close it and uninstall?" IDYES closeApp IDNO cancelUninstall
+        MessageBox MB_ICONQUESTION|MB_YESNO "CrossDesk is running. Do you want to close it and uninstall?" /SD IDYES IDYES closeApp IDNO cancelUninstall
     ${Else}
         Goto uninstallApp
     ${EndIf}
@@ -249,7 +249,7 @@ closeApp:
 
 cancelUninstall:
     SetDetailsPrint both
-    MessageBox MB_ICONEXCLAMATION|MB_OK "Uninstallation has been aborted."
+    MessageBox MB_ICONEXCLAMATION|MB_OK "Uninstallation has been aborted." /SD IDOK
     Abort
 
 uninstallApp:
