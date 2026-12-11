@@ -99,7 +99,16 @@ Config LoadConfig(const std::filesystem::path& config_directory) {
     config.enabled = j.value("enabled", false);
     const int port = j.value("port", static_cast<int>(kDefaultPort));
     if (port > 0 && port < 65536) config.port = static_cast<unsigned>(port);
-    config.host_address = lan::NormalizeAddress(j.value("host_address", std::string{}));
+    // Empty means "detect the Tailscale address"; a bad value must not turn
+    // the whole integration off.
+    const auto host_address = j.value("host_address", std::string{});
+    if (!host_address.empty()) {
+      try {
+        config.host_address = lan::NormalizeAddress(host_address);
+      } catch (const std::exception& error) {
+        LOG_WARN("KeyVault: ignoring host_address in keyvault.json: {}", error.what());
+      }
+    }
     config.interval_sec = std::clamp(j.value("interval_sec", 300), 30, 24 * 3600);
     config.host_sync = j.value("host_sync", true);
     config.controller_fetch = j.value("controller_fetch", true);
