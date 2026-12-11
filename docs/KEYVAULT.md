@@ -14,7 +14,7 @@ Cần KeyVault Client hỗ trợ tool `login_upsert` (nhánh `feat/crossdesk-bri
 
 ## Cài đặt trên mỗi máy
 
-1. Trong KeyVault Client, mở **Kết nối OpenBot**, bật cầu nối MCP và sao chép token.
+1. Trong KeyVault Client, mở **Kết nối ứng dụng (MCP)** (bản cũ hơn 1.6.2: **Kết nối OpenBot**), bật cầu nối MCP và sao chép token.
 2. Tạo `keyvault.json` trong thư mục cấu hình của CrossDesk:
    - Windows: `%APPDATA%\CrossDesk\keyvault.json`
    - Linux: `~/.config/CrossDesk/keyvault.json`
