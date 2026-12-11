@@ -102,6 +102,8 @@ class GuiRuntime : protected gui_detail::GuiState {
   bool ConnectLanWithKeyVault(const std::string& address, unsigned port,
                               bool remember_password, bool background);
   void TickKeyVault();
+  // Re-reads keyvault.json and restarts host sync (after a settings change).
+  void ReloadKeyVault();
 
   struct CloudInviteState {
     std::mutex mutex;

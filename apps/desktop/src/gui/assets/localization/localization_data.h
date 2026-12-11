@@ -798,6 +798,20 @@ inline constexpr TranslationRow kTranslationRows[] = {
   {"到期或次数用完后失效，可随时撤销。", {"到期或次数用完后失效，可随时撤销。", "Valid until expiry or the last use. You can revoke it at any time.", "Действует до истечения срока или исчерпания лимита. Можно отозвать в любой момент.", "到期或次數用完後失效，可隨時撤銷。", "期限が切れるか回数を使い切ると無効になります。いつでも取り消せます。", "기간이 만료되거나 횟수를 모두 사용하면 만료되며 언제든 취소할 수 있습니다.", "Gültig bis zum Ablauf oder bis zur letzten Nutzung. Jederzeit widerrufbar.", "Valable jusqu’à expiration ou épuisement des utilisations. Révocable à tout moment.", "Válida hasta que caduque o se agoten los usos. Puedes revocarla en cualquier momento.", "Válida até expirar ou atingir o limite de usos. Pode ser revogada a qualquer momento.", "Süre dolana veya kullanım hakkı bitene kadar geçerlidir. İstediğiniz zaman iptal edebilirsiniz.", "הסיסמה תקפה עד לפקיעת התוקף או לסיום מכסת השימושים. ניתן לבטל אותה בכל עת.", "Có hiệu lực đến khi hết hạn hoặc lần dùng cuối. Bạn có thể thu hồi bất cứ lúc nào."}},
   {"控制端", {"控制端", "Controller", "Управляющее устройство", "控制端", "操作端末", "제어 기기", "Controller", "Appareil de contrôle", "Controlador", "Controlador", "Denetleyici", "מכשיר שולט", "Máy điều khiển"}},
   {"被控端", {"被控端", "Host", "Удалённое устройство", "被控端", "接続先端末", "원격 기기", "Host", "Hôte", "Anfitrión", "Host", "Uzak cihaz", "מכשיר נשלט", "Máy được điều khiển"}},
+  {"与 KeyVault Client 同步密码", {"与 KeyVault Client 同步密码", "Sync passwords with KeyVault Client", "Синхронизировать пароли с KeyVault Client", "與 KeyVault Client 同步密碼", "KeyVault Client とパスワードを同期", "KeyVault Client와 비밀번호 동기화", "Passwörter mit KeyVault Client synchronisieren", "Synchroniser les mots de passe avec KeyVault Client", "Sincronizar contraseñas con KeyVault Client", "Sincronizar senhas com o KeyVault Client", "Parolaları KeyVault Client ile eşitle", "סנכרון סיסמאות עם KeyVault Client", "Đồng bộ mật khẩu với KeyVault Client"}},
+  {"在 KeyVault Client 中打开“应用连接 (MCP)”，开启后复制令牌。", {"在 KeyVault Client 中打开“应用连接 (MCP)”，开启后复制令牌。", "In KeyVault Client, open Connect apps (MCP), turn it on and copy the token.", "В KeyVault Client откройте «Подключение приложений (MCP)», включите его и скопируйте токен.", "在 KeyVault Client 中開啟「應用程式連線 (MCP)」，啟用後複製權杖。", "KeyVault Client で「アプリ接続 (MCP)」を開き、オンにしてトークンをコピーします。", "KeyVault Client에서 \"앱 연결(MCP)\"을 열고 켠 다음 토큰을 복사하세요.", "Öffnen Sie in KeyVault Client „Apps verbinden (MCP)“, aktivieren Sie es und kopieren Sie das Token.", "Dans KeyVault Client, ouvrez « Connexion des applications (MCP) », activez-la et copiez le jeton.", "En KeyVault Client, abre «Conectar aplicaciones (MCP)», actívalo y copia el token.", "No KeyVault Client, abra “Conectar apps (MCP)”, ative e copie o token.", "KeyVault Client’ta “Uygulama bağlantısı (MCP)” bölümünü açın, etkinleştirin ve belirteci kopyalayın.", "ב-KeyVault Client פתחו את \"חיבור אפליקציות (MCP)\", הפעילו אותו והעתיקו את האסימון.", "Trong KeyVault Client, mở \"Kết nối ứng dụng (MCP)\", bật lên rồi sao chép token."}},
+  {"访问令牌", {"访问令牌", "Access token", "Токен доступа", "存取權杖", "アクセストークン", "액세스 토큰", "Zugriffstoken", "Jeton d’accès", "Token de acceso", "Token de acesso", "Erişim belirteci", "אסימון גישה", "Token truy cập"}},
+  {"MCP 端口", {"MCP 端口", "MCP port", "Порт MCP", "MCP 連接埠", "MCP ポート", "MCP 포트", "MCP-Port", "Port MCP", "Puerto MCP", "Porta MCP", "MCP bağlantı noktası", "פורט MCP", "Cổng MCP"}},
+  {"将本机密码保存到 KeyVault", {"将本机密码保存到 KeyVault", "Keep this device's password in KeyVault", "Хранить пароль этого устройства в KeyVault", "將本機密碼儲存到 KeyVault", "このデバイスのパスワードを KeyVault に保存", "이 기기의 비밀번호를 KeyVault에 보관", "Passwort dieses Geräts in KeyVault speichern", "Conserver le mot de passe de cet appareil dans KeyVault", "Guardar la contraseña de este equipo en KeyVault", "Guardar a senha deste dispositivo no KeyVault", "Bu cihazın parolasını KeyVault’ta tut", "שמירת הסיסמה של מכשיר זה ב-KeyVault", "Lưu mật khẩu máy này vào KeyVault"}},
+  {"连接时从 KeyVault 获取密码", {"连接时从 KeyVault 获取密码", "Get passwords from KeyVault when connecting", "Брать пароли из KeyVault при подключении", "連線時從 KeyVault 取得密碼", "接続時に KeyVault からパスワードを取得", "연결 시 KeyVault에서 비밀번호 가져오기", "Beim Verbinden Passwörter aus KeyVault abrufen", "Récupérer les mots de passe dans KeyVault lors de la connexion", "Obtener contraseñas de KeyVault al conectar", "Obter senhas do KeyVault ao conectar", "Bağlanırken parolaları KeyVault’tan al", "קבלת סיסמאות מ-KeyVault בעת התחברות", "Lấy mật khẩu từ KeyVault khi kết nối"}},
+  {"测试连接", {"测试连接", "Test connection", "Проверить подключение", "測試連線", "接続をテスト", "연결 테스트", "Verbindung testen", "Tester la connexion", "Probar conexión", "Testar conexão", "Bağlantıyı test et", "בדיקת חיבור", "Kiểm tra kết nối"}},
+  {"已连接到 KeyVault Client，令牌有效。", {"已连接到 KeyVault Client，令牌有效。", "Connected to KeyVault Client. The token is valid.", "Подключено к KeyVault Client. Токен действителен.", "已連線到 KeyVault Client，權杖有效。", "KeyVault Client に接続しました。トークンは有効です。", "KeyVault Client에 연결되었습니다. 토큰이 유효합니다.", "Mit KeyVault Client verbunden. Das Token ist gültig.", "Connecté à KeyVault Client. Le jeton est valide.", "Conectado a KeyVault Client. El token es válido.", "Conectado ao KeyVault Client. O token é válido.", "KeyVault Client’a bağlanıldı. Belirteç geçerli.", "מחובר ל-KeyVault Client. האסימון תקף.", "Đã kết nối KeyVault Client, token hợp lệ."}},
+  {"无法连接 KeyVault Client。请确认它正在运行，已开启应用连接 (MCP)，且端口一致。", {"无法连接 KeyVault Client。请确认它正在运行，已开启应用连接 (MCP)，且端口一致。", "Cannot reach KeyVault Client. Make sure it is running, Connect apps (MCP) is on and the port matches.", "Не удаётся подключиться к KeyVault Client. Убедитесь, что он запущен, подключение приложений (MCP) включено и порт совпадает.", "無法連線到 KeyVault Client。請確認它正在執行、已啟用應用程式連線 (MCP)，且連接埠一致。", "KeyVault Client に接続できません。起動中で、アプリ接続 (MCP) がオンになっており、ポートが一致していることを確認してください。", "KeyVault Client에 연결할 수 없습니다. 실행 중인지, 앱 연결(MCP)이 켜져 있는지, 포트가 일치하는지 확인하세요.", "KeyVault Client ist nicht erreichbar. Prüfen Sie, ob es läuft, „Apps verbinden (MCP)“ aktiv ist und der Port übereinstimmt.", "Impossible de joindre KeyVault Client. Vérifiez qu’il est lancé, que la connexion des applications (MCP) est activée et que le port correspond.", "No se puede conectar con KeyVault Client. Comprueba que está abierto, que «Conectar aplicaciones (MCP)» está activado y que el puerto coincide.", "Não foi possível acessar o KeyVault Client. Verifique se ele está aberto, se “Conectar apps (MCP)” está ativado e se a porta confere.", "KeyVault Client’a ulaşılamıyor. Çalıştığından, Uygulama bağlantısının (MCP) açık olduğundan ve bağlantı noktasının eşleştiğinden emin olun.", "לא ניתן להתחבר ל-KeyVault Client. ודאו שהוא פועל, ש\"חיבור אפליקציות (MCP)\" מופעל ושהפורט תואם.", "Không kết nối được KeyVault Client. Hãy kiểm tra app đang chạy, đã bật \"Kết nối ứng dụng (MCP)\" và cổng trùng khớp."}},
+  {"KeyVault Client 拒绝了此令牌。请重新复制令牌后粘贴。", {"KeyVault Client 拒绝了此令牌。请重新复制令牌后粘贴。", "KeyVault Client rejected the token. Copy the token again and paste it.", "KeyVault Client отклонил токен. Скопируйте токен заново и вставьте его.", "KeyVault Client 拒絕了此權杖。請重新複製權杖後貼上。", "KeyVault Client がトークンを拒否しました。トークンをもう一度コピーして貼り付けてください。", "KeyVault Client가 토큰을 거부했습니다. 토큰을 다시 복사해 붙여 넣으세요.", "KeyVault Client hat das Token abgelehnt. Kopieren Sie das Token erneut und fügen Sie es ein.", "KeyVault Client a refusé le jeton. Copiez de nouveau le jeton et collez-le.", "KeyVault Client rechazó el token. Vuelve a copiar el token y pégalo.", "O KeyVault Client recusou o token. Copie o token novamente e cole.", "KeyVault Client belirteci reddetti. Belirteci yeniden kopyalayıp yapıştırın.", "KeyVault Client דחה את האסימון. העתיקו את האסימון שוב והדביקו אותו.", "KeyVault Client từ chối token. Hãy sao chép lại token rồi dán vào."}},
+  {"KeyVault Client 的响应不符合预期，需要 1.6 或更高版本。", {"KeyVault Client 的响应不符合预期，需要 1.6 或更高版本。", "KeyVault Client answered unexpectedly. Version 1.6 or later is required.", "KeyVault Client ответил неожиданно. Требуется версия 1.6 или новее.", "KeyVault Client 的回應不符合預期，需要 1.6 或更新版本。", "KeyVault Client から予期しない応答がありました。バージョン 1.6 以降が必要です。", "KeyVault Client의 응답이 예상과 다릅니다. 1.6 이상 버전이 필요합니다.", "KeyVault Client hat unerwartet geantwortet. Version 1.6 oder neuer ist erforderlich.", "Réponse inattendue de KeyVault Client. La version 1.6 ou ultérieure est requise.", "KeyVault Client respondió de forma inesperada. Se necesita la versión 1.6 o posterior.", "O KeyVault Client respondeu de forma inesperada. É necessária a versão 1.6 ou posterior.", "KeyVault Client beklenmeyen bir yanıt verdi. 1.6 veya üstü sürüm gerekir.", "KeyVault Client השיב באופן לא צפוי. נדרשת גרסה 1.6 ומעלה.", "KeyVault Client trả lời không như mong đợi, cần bản 1.6 trở lên."}},
+  {"请先粘贴 KeyVault Client 的令牌。", {"请先粘贴 KeyVault Client 的令牌。", "Paste the KeyVault Client token first.", "Сначала вставьте токен KeyVault Client.", "請先貼上 KeyVault Client 的權杖。", "先に KeyVault Client のトークンを貼り付けてください。", "먼저 KeyVault Client 토큰을 붙여 넣으세요.", "Fügen Sie zuerst das Token von KeyVault Client ein.", "Collez d’abord le jeton de KeyVault Client.", "Pega primero el token de KeyVault Client.", "Cole primeiro o token do KeyVault Client.", "Önce KeyVault Client belirtecini yapıştırın.", "הדביקו קודם את האסימון של KeyVault Client.", "Hãy dán token của KeyVault Client trước."}},
+  {"KeyVault 端口无效，请输入 1 到 65535 之间的数字。", {"KeyVault 端口无效，请输入 1 到 65535 之间的数字。", "The KeyVault port is invalid. Enter a number from 1 to 65535.", "Неверный порт KeyVault. Введите число от 1 до 65535.", "KeyVault 連接埠無效，請輸入 1 到 65535 之間的數字。", "KeyVault のポートが無効です。1～65535 の数値を入力してください。", "KeyVault 포트가 올바르지 않습니다. 1~65535 사이의 숫자를 입력하세요.", "Der KeyVault-Port ist ungültig. Geben Sie eine Zahl von 1 bis 65535 ein.", "Le port KeyVault n’est pas valide. Saisissez un nombre entre 1 et 65535.", "El puerto de KeyVault no es válido. Introduce un número entre 1 y 65535.", "A porta do KeyVault é inválida. Digite um número de 1 a 65535.", "KeyVault bağlantı noktası geçersiz. 1 ile 65535 arasında bir sayı girin.", "פורט KeyVault אינו תקין. הזינו מספר בין 1 ל-65535.", "Cổng KeyVault không hợp lệ. Hãy nhập số từ 1 đến 65535."}},
+  {"无法保存 KeyVault 设置，请重试。", {"无法保存 KeyVault 设置，请重试。", "Cannot save the KeyVault settings. Try again.", "Не удалось сохранить настройки KeyVault. Повторите попытку.", "無法儲存 KeyVault 設定，請重試。", "KeyVault の設定を保存できません。もう一度お試しください。", "KeyVault 설정을 저장할 수 없습니다. 다시 시도하세요.", "Die KeyVault-Einstellungen konnten nicht gespeichert werden. Versuchen Sie es erneut.", "Impossible d’enregistrer les réglages KeyVault. Réessayez.", "No se pudo guardar la configuración de KeyVault. Inténtalo de nuevo.", "Não foi possível salvar as configurações do KeyVault. Tente novamente.", "KeyVault ayarları kaydedilemedi. Yeniden deneyin.", "לא ניתן לשמור את הגדרות KeyVault. נסו שוב.", "Không lưu được cài đặt KeyVault, hãy thử lại."}},
 };
 
 struct NamedTranslation { const char* name; const char* literal; };
@@ -1188,6 +1202,20 @@ inline constexpr NamedTranslation kNamedTranslations[] = {
   {"stream_requesting_lock", "正在请求锁屏…"},
   {"stream_lock_unconfirmed", "未能确认锁屏，连接已保留。"},
   {"tray_service_stop_error", "无法确认 CrossDesk 服务已停止，远程访问可能仍然可用。"},
+  {"keyvault_enable", "与 KeyVault Client 同步密码"},
+  {"keyvault_hint", "在 KeyVault Client 中打开“应用连接 (MCP)”，开启后复制令牌。"},
+  {"keyvault_token", "访问令牌"},
+  {"keyvault_port", "MCP 端口"},
+  {"keyvault_host_sync", "将本机密码保存到 KeyVault"},
+  {"keyvault_fetch", "连接时从 KeyVault 获取密码"},
+  {"keyvault_test", "测试连接"},
+  {"keyvault_test_ok", "已连接到 KeyVault Client，令牌有效。"},
+  {"keyvault_test_unavailable", "无法连接 KeyVault Client。请确认它正在运行，已开启应用连接 (MCP)，且端口一致。"},
+  {"keyvault_test_unauthorized", "KeyVault Client 拒绝了此令牌。请重新复制令牌后粘贴。"},
+  {"keyvault_test_old", "KeyVault Client 的响应不符合预期，需要 1.6 或更高版本。"},
+  {"keyvault_token_missing", "请先粘贴 KeyVault Client 的令牌。"},
+  {"keyvault_port_invalid", "KeyVault 端口无效，请输入 1 到 65535 之间的数字。"},
+  {"keyvault_save_failed", "无法保存 KeyVault 设置，请重试。"},
 };
 inline constexpr const char* kSlintLiterals[] = {
   "此端口已被占用，",
@@ -1871,7 +1899,21 @@ inline constexpr const char* kSlintLiterals[] = {
   X(stream_other_controllers) \
   X(stream_requesting_lock) \
   X(stream_lock_unconfirmed) \
-  X(tray_service_stop_error)
+  X(tray_service_stop_error) \
+  X(keyvault_enable) \
+  X(keyvault_hint) \
+  X(keyvault_token) \
+  X(keyvault_port) \
+  X(keyvault_host_sync) \
+  X(keyvault_fetch) \
+  X(keyvault_test) \
+  X(keyvault_test_ok) \
+  X(keyvault_test_unavailable) \
+  X(keyvault_test_unauthorized) \
+  X(keyvault_test_old) \
+  X(keyvault_token_missing) \
+  X(keyvault_port_invalid) \
+  X(keyvault_save_failed)
 
 }  // namespace localization
 }  // namespace crossdesk

@@ -110,22 +110,85 @@ Config LoadConfig(const std::filesystem::path& config_directory) {
   return config;
 }
 
+bool SaveConfig(const std::filesystem::path& config_directory, const Config& config) {
+  const auto file = config_directory / "keyvault.json";
+  std::error_code ec;
+  std::filesystem::create_directories(config_directory, ec);
+  // Keep fields this version does not edit (host_address, interval_sec, ...).
+  nlohmann::json j = nlohmann::json::object();
+  if (std::filesystem::exists(file, ec)) {
+    try {
+      std::ifstream in(file);
+      j = nlohmann::json::parse(in);
+      if (!j.is_object()) j = nlohmann::json::object();
+    } catch (const std::exception&) {
+      j = nlohmann::json::object();
+    }
+  }
+  j["enabled"] = config.enabled;
+  j["port"] = config.port;
+  j["host_sync"] = config.host_sync;
+  j["controller_fetch"] = config.controller_fetch;
+  if (!j.contains("interval_sec")) j["interval_sec"] = config.interval_sec;
+  if (!j.contains("host_address")) j["host_address"] = config.host_address;
+  auto temporary = file;
+  temporary += ".tmp";
+  {
+    std::ofstream out(temporary, std::ios::binary | std::ios::trunc);
+    out << j.dump(2) << '\n';
+    if (!out) return false;
+  }
+  std::filesystem::rename(temporary, file, ec);
+  if (ec) {
+    LOG_WARN("KeyVault: cannot save keyvault.json: {}", ec.message());
+    std::filesystem::remove(temporary, ec);
+    return false;
+  }
+  return true;
+}
+
+bool HasToken(const std::filesystem::path& config_directory) {
+  return !LoadToken(config_directory).empty();
+}
+
+bool SaveToken(const std::filesystem::path& config_directory, const std::string& token) {
+  SecretString value(Trim(token));
+  if (value.empty() || value.value.size() > kMaxTokenSize) return false;
+  credential_store::Secret secret;
+  secret.text = value.value;
+  std::error_code ec;
+  const auto file = config_directory / "keyvault.token";
+  if (credential_store::Save(credential_store::Purpose::Connection, kTokenTarget, secret)) {
+    std::filesystem::remove(file, ec);
+    return true;
+  }
+  // No credential store (for example a Linux session without a keyring):
+  // keep the token in the config directory, as an imported file would be.
+  LOG_WARN("KeyVault: credential store unavailable, saving keyvault.token on disk");
+  std::filesystem::create_directories(config_directory, ec);
+  std::ofstream out(file, std::ios::binary | std::ios::trunc);
+  out << value.value;
+  out.close();
+  std::filesystem::permissions(file, std::filesystem::perms::owner_read | std::filesystem::perms::owner_write,
+                               std::filesystem::perm_options::replace, ec);
+  return static_cast<bool>(out);
+}
+
 Client::Client(const std::filesystem::path& config_directory, unsigned port)
     : port_(port), token_(LoadToken(config_directory)) {}
 
-nlohmann::json Client::CallTool(const std::string& name, const nlohmann::json& arguments) {
+Client::Client(unsigned port, SecretString token) : port_(port), token_(std::move(token)) {}
+
+nlohmann::json Client::Rpc(const std::string& method, const nlohmann::json& params) {
   if (token_.empty()) throw Error(Error::Unauthorized, "KeyVault token is not configured");
   httplib::Client http("127.0.0.1", static_cast<int>(port_));
   http.set_connection_timeout(3);
-  http.set_read_timeout(kReadTimeoutSec);
+  http.set_read_timeout(read_timeout_sec_ > 0 ? read_timeout_sec_ : kReadTimeoutSec);
   http.set_write_timeout(10);
   http.set_keep_alive(false);
 
   const nlohmann::json request = {
-      {"jsonrpc", "2.0"},
-      {"id", next_id_++},
-      {"method", "tools/call"},
-      {"params", {{"name", name}, {"arguments", arguments}}}};
+      {"jsonrpc", "2.0"}, {"id", next_id_++}, {"method", method}, {"params", params}};
   std::string body = request.dump();
   std::string authorization = "Bearer " + token_.value;
   httplib::Headers headers = {{"Authorization", authorization}};
@@ -154,7 +217,21 @@ nlohmann::json Client::CallTool(const std::string& name, const nlohmann::json& a
     const auto& e = response["error"];
     throw Error(Error::Invalid, "KeyVault: " + e.value("message", std::string("RPC error")));
   }
-  const auto& r = response.value("result", nlohmann::json::object());
+  auto r = response.value("result", nlohmann::json::object());
+  response.clear();
+  return r;
+}
+
+void Client::CheckConnection() {
+  read_timeout_sec_ = 10;  // tools/list never waits for the user
+  const auto result = Rpc("tools/list", nlohmann::json::object());
+  for (const auto& tool : result.value("tools", nlohmann::json::array()))
+    if (tool.is_object() && tool.value("name", std::string{}) == "login_upsert") return;
+  throw Error(Error::Invalid, "KeyVault Client is too old (needs 1.6 or newer)");
+}
+
+nlohmann::json Client::CallTool(const std::string& name, const nlohmann::json& arguments) {
+  auto r = Rpc("tools/call", {{"name", name}, {"arguments", arguments}});
   const auto& content = r.value("content", nlohmann::json::array());
   std::string text = content.is_array() && !content.empty() && content[0].is_object()
                          ? content[0].value("text", std::string{})
@@ -171,7 +248,7 @@ nlohmann::json Client::CallTool(const std::string& name, const nlohmann::json& a
   try {
     auto parsed = nlohmann::json::parse(text);
     Cleanse(text);
-    response.clear();
+    r.clear();
     return parsed;
   } catch (const std::exception&) {
     Cleanse(text);

@@ -171,6 +171,8 @@ private:
   bool ValidateSelfHostedSettingsFromUi(bool gallery_window = false);
   bool SaveSettingsFromUi(bool gallery_window = false);
   bool PersistSettingsFromUi(bool gallery_window);
+  // keyvault.json and the KeyVault token; restarts host sync when they change.
+  bool SaveKeyVaultSettingsFromUi(bool gallery_window);
   void StopIdConnections();
   bool CanChangeIpOnlyPolicy() const;
   bool SaveNetworkAccess(bool enable_ip, bool only);

@@ -183,11 +183,6 @@ void GuiRuntime::InitializeLan() {
     } else if (auto props = FindRemoteSession(session->key))
       CloseRemoteSession(props);
   };
-  keyvault_config_ = keyvault::LoadConfig(path_manager_->GetConfigPath());
-  // The unattended host runs before anyone signs in, when KeyVault Client is
-  // not running; the signed-in desktop keeps the shared profile in sync.
-  const bool keyvault_host_sync =
-      keyvault_config_.enabled && keyvault_config_.host_sync && !unattended_host_;
   hooks.password_committed = [this](const std::string& password) {
     if (keyvault_sync_) keyvault_sync_->OnPasswordCommitted(password);
   };
@@ -198,16 +193,25 @@ void GuiRuntime::InitializeLan() {
     lan_error_ = error.what();
     LOG_ERROR("LAN initialization failed: {}", error.what());
   }
-  if (lan_ && keyvault_host_sync) {
-    try {
-      keyvault_sync_ = std::make_unique<keyvault::HostPasswordSync>(
-          keyvault_config_, path_manager_->GetConfigPath());
-      // Empty while the first password is generated; the commit hook follows.
-      keyvault_sync_->Start(lan_->identity().ReadPassword());
-    } catch (const std::exception& error) {
-      keyvault_sync_.reset();
-      LOG_ERROR("KeyVault host sync could not start: {}", error.what());
-    }
+  ReloadKeyVault();
+}
+
+void GuiRuntime::ReloadKeyVault() {
+  keyvault_config_ = keyvault::LoadConfig(path_manager_->GetConfigPath());
+  // Running lookups and sync threads finish on their own (they are detached).
+  keyvault_sync_.reset();
+  // The unattended host runs before anyone signs in, when KeyVault Client is
+  // not running; the signed-in desktop keeps the shared profile in sync.
+  const bool host_sync = keyvault_config_.enabled && keyvault_config_.host_sync && !unattended_host_;
+  if (!lan_ || !host_sync) return;
+  try {
+    keyvault_sync_ = std::make_unique<keyvault::HostPasswordSync>(
+        keyvault_config_, path_manager_->GetConfigPath());
+    // Empty while the first password is generated; the commit hook follows.
+    keyvault_sync_->Start(lan_->identity().ReadPassword());
+  } catch (const std::exception& error) {
+    keyvault_sync_.reset();
+    LOG_ERROR("KeyVault host sync could not start: {}", error.what());
   }
 }
 void GuiRuntime::ApplyLanSettings() {

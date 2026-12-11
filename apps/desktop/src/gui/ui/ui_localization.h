@@ -234,6 +234,13 @@ inline int ApplyMainWindowStrings(
   strings.set_mute_local_audio(Text(localization::mute_local_audio[language]));
   strings.set_privacy_on_connect(Text(localization::privacy_on_connect[language]));
   strings.set_lock_on_disconnect(Text(localization::lock_on_disconnect[language]));
+  strings.set_keyvault_enable(Text(localization::keyvault_enable[language]));
+  strings.set_keyvault_token(Text(localization::keyvault_token[language]));
+  strings.set_keyvault_port(Text(localization::keyvault_port[language]));
+  strings.set_keyvault_host_sync(Text(localization::keyvault_host_sync[language]));
+  strings.set_keyvault_fetch(Text(localization::keyvault_fetch[language]));
+  strings.set_keyvault_test(Text(localization::keyvault_test[language]));
+  strings.set_keyvault_hint(Text(localization::keyvault_hint[language]));
   strings.set_file_save_path(
       Text(localization::file_transfer_save_path[language]));
   strings.set_default_desktop(Text(localization::default_desktop[language]));

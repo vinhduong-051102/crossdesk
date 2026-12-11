@@ -202,6 +202,13 @@ export global UiStrings {
     in-out property <string> mute-local-audio: "Sound on controller only";
     in-out property <string> privacy-on-connect: "Privacy screen on connect";
     in-out property <string> lock-on-disconnect: "Lock screen on disconnect";
+    in-out property <string> keyvault-enable: "Sync passwords with KeyVault Client";
+    in-out property <string> keyvault-token: "Access token";
+    in-out property <string> keyvault-port: "MCP port";
+    in-out property <string> keyvault-host-sync: "Keep this device's password in KeyVault";
+    in-out property <string> keyvault-fetch: "Get passwords from KeyVault when connecting";
+    in-out property <string> keyvault-test: "Test connection";
+    in-out property <string> keyvault-hint: "In KeyVault Client, open Connect apps (MCP), turn it on and copy the token.";
     in-out property <string> file-save-path: "File save path";
     in-out property <string> default-desktop: "Desktop";
     in-out property <string> server-host: "Server host";
@@ -1033,6 +1040,19 @@ export component MainWindow inherits Window {
     in-out property <int> privacy-mode-index: 0;
     in property <bool> lock-on-disconnect-available: false;
     in-out property <bool> lock-on-disconnect-enabled: false;
+    // KeyVault Client password sync (keyvault.json + token in the credential store).
+    in property <bool> keyvault-settings-available: false;
+    in-out property <bool> keyvault-enabled-draft: false;
+    in-out property <string> keyvault-port-draft: "47800";
+    in-out property <string> keyvault-token-draft: "";
+    in property <bool> keyvault-has-token: false;
+    in-out property <bool> keyvault-host-sync-draft: true;
+    in-out property <bool> keyvault-fetch-draft: true;
+    in property <bool> keyvault-test-pending: false;
+    in-out property <string> keyvault-test-result: "";
+    callback test-keyvault();
+    changed keyvault-port-draft => { root.keyvault-test-result = ""; }
+    changed keyvault-token-draft => { root.keyvault-test-result = ""; }
     in-out property <bool> trusted-devices-only: false;
     in-out property <bool> trusted-devices-open: false;
     in property <[TrustedDeviceEntry]> trusted-devices;
@@ -3836,6 +3856,66 @@ export component MainWindow inherits Window {
                                     enabled: !root.portable-service-installing;
                                     clicked => { root.open-portable-service(); }
                                 }
+                            }
+                        }
+                        if root.keyvault-settings-available: SettingsGroup {
+                            title: "KeyVault Client";
+                            rows: 7 + (root.keyvault-test-result != "" ? 2 : 0);
+                            SettingsToggleRow {
+                                label: UiStrings.keyvault-enable;
+                                checked <=> root.keyvault-enabled-draft;
+                            }
+                            Rectangle {
+                                height: 36px;
+                                Text {
+                                    x: 12px; width: parent.width - 24px; height: parent.height;
+                                    wrap: word-wrap; vertical-alignment: center; font-size: 11px;
+                                    color: WorkbenchStyle.muted-text; text: UiStrings.keyvault-hint;
+                                }
+                            }
+                            SettingsRow {
+                                label: UiStrings.keyvault-token; label-reserve: 180px;
+                                enabled: root.keyvault-enabled-draft;
+                                RoundedLineEdit {
+                                    x: parent.width - 172px; y: 4px; width: 160px; height: 28px;
+                                    enabled: root.keyvault-enabled-draft;
+                                    placeholder-text: root.keyvault-has-token ? "••••••••" : "";
+                                    input-type: InputType.password; text <=> root.keyvault-token-draft;
+                                }
+                            }
+                            SettingsRow {
+                                label: UiStrings.keyvault-port; label-reserve: 100px;
+                                enabled: root.keyvault-enabled-draft;
+                                RoundedLineEdit {
+                                    x: parent.width - 92px; y: 4px; width: 80px; height: 28px;
+                                    enabled: root.keyvault-enabled-draft;
+                                    input-type: InputType.number; text <=> root.keyvault-port-draft;
+                                }
+                            }
+                            SettingsToggleRow {
+                                label: UiStrings.keyvault-host-sync;
+                                checked <=> root.keyvault-host-sync-draft;
+                                enabled: root.keyvault-enabled-draft;
+                            }
+                            SettingsToggleRow {
+                                label: UiStrings.keyvault-fetch;
+                                checked <=> root.keyvault-fetch-draft;
+                                enabled: root.keyvault-enabled-draft;
+                            }
+                            SettingsRow {
+                                divider: false;
+                                SettingsButton {
+                                    x: parent.width - self.width - 12px; y: 4px; height: 28px;
+                                    width: self.label-width + 16px; text: UiStrings.keyvault-test;
+                                    enabled: !root.keyvault-test-pending && root.keyvault-enabled-draft;
+                                    clicked => { root.test-keyvault(); }
+                                }
+                            }
+                            if root.keyvault-test-result != "": Rectangle {
+                                height: 72px;
+                                Text { x: 12px; width: parent.width - 24px; height: parent.height;
+                                    wrap: word-wrap; vertical-alignment: center; font-size: 12px;
+                                    text: root.keyvault-test-result; color: WorkbenchStyle.text; }
                             }
                         }
                         SettingsGroup {

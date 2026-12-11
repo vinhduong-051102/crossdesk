@@ -1578,6 +1578,9 @@ struct GuiApplication::SlintUi {
   bool proxy_check_gallery = false;
   int proxy_check_revision = 0;
   std::string proxy_check_target;
+  // KeyVault "Test connection": Error::Kind, or -1 when it succeeded.
+  std::future<int> keyvault_check;
+  bool keyvault_check_gallery = false;
   std::future<feedback::ExportResult> diagnostic_export;
   std::string diagnostic_saved_path;
   WindowDragState main_drag, gallery_drag;
@@ -2249,6 +2252,18 @@ void GuiApplication::ResetSettingsUi(bool gallery_window) {
 #endif
   auto& main = ui_->Window(gallery_window);
   main->set_language_index(language_button_value_);
+  {
+    const auto directory = path_manager_->GetConfigPath();
+    const auto kv = keyvault::LoadConfig(directory);
+    main->set_keyvault_settings_available(true);
+    main->set_keyvault_enabled_draft(kv.enabled);
+    main->set_keyvault_port_draft(UiText(std::to_string(kv.port)));
+    main->set_keyvault_token_draft("");
+    main->set_keyvault_has_token(keyvault::HasToken(directory));
+    main->set_keyvault_host_sync_draft(kv.host_sync);
+    main->set_keyvault_fetch_draft(kv.controller_fetch);
+    main->set_keyvault_test_result("");
+  }
   main->set_slint_backend_index(static_cast<int>(config_center_->GetSlintBackend()));
   main->set_codec_index(video_encode_format_button_value_);
   main->set_network_mode_index(config_center_->IsIpDirectOnly() ? 1 :
@@ -2858,6 +2873,40 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
     ui_->proxy_check = std::async(std::launch::async, [url = *endpoint, user, password = std::move(password), host, port] {
       const MiniRtcNetworkProxy proxy{sizeof(proxy), MiniRtcNetworkProxyVersion, url.c_str(), user.c_str(), password.c_str()};
       return MiniRtcCheckNetworkProxy(&proxy, host.c_str(), port);
+    });
+  });
+  main->on_test_keyvault([this, main] {
+    if (ui_->keyvault_check.valid()) return;
+    const auto port = ParsePort(main->get_keyvault_port_draft());
+    if (!port) {
+      main->set_keyvault_test_result(UiText(localization::keyvault_port_invalid[localization_language_index_]));
+      return;
+    }
+    keyvault::SecretString token(std::string(main->get_keyvault_token_draft()));
+    // No new token typed: test the stored one.
+    if (token.empty() && !keyvault::HasToken(path_manager_->GetConfigPath())) {
+      main->set_keyvault_test_result(UiText(localization::keyvault_token_missing[localization_language_index_]));
+      return;
+    }
+    ui_->keyvault_check_gallery = main->get_gallery_mode();
+    ui_->main->set_keyvault_test_pending(true);
+    ui_->Window(true)->set_keyvault_test_pending(true);
+    main->set_keyvault_test_result("");
+    ui_->keyvault_check = std::async(std::launch::async,
+        [directory = path_manager_->GetConfigPath(), port = static_cast<unsigned>(*port),
+         token = std::move(token)]() mutable {
+      try {
+        auto client = token.empty() ? keyvault::Client(directory, port)
+                                    : keyvault::Client(port, std::move(token));
+        client.CheckConnection();
+        return -1;
+      } catch (const keyvault::Error& error) {
+        LOG_WARN("KeyVault connection test failed: {}", error.what());
+        return static_cast<int>(error.kind);
+      } catch (const std::exception& error) {
+        LOG_WARN("KeyVault connection test failed: {}", error.what());
+        return static_cast<int>(keyvault::Error::Unavailable);
+      }
     });
   });
   main->on_save_settings([this, main] {
@@ -3688,6 +3737,17 @@ void GuiApplication::Tick() {
       if (code <= -1000) result += " (SOCKS5 " + std::to_string(-1000 - code) + ")";
       window->set_proxy_check_result(UiText(result + " · " + ui_->proxy_check_target));
     }
+  }
+  if (ui_->keyvault_check.valid() && ui_->keyvault_check.wait_for(0ms) == std::future_status::ready) {
+    const int kind = ui_->keyvault_check.get();
+    auto& window = ui_->Window(ui_->keyvault_check_gallery);
+    ui_->main->set_keyvault_test_pending(false);
+    ui_->Window(true)->set_keyvault_test_pending(false);
+    const auto& text = kind < 0 ? localization::keyvault_test_ok
+        : kind == keyvault::Error::Unauthorized ? localization::keyvault_test_unauthorized
+        : kind == keyvault::Error::Invalid      ? localization::keyvault_test_old
+                                                : localization::keyvault_test_unavailable;
+    if (window->get_settings_open()) window->set_keyvault_test_result(UiText(text[localization_language_index_]));
   }
   PollDiagnosticExport();
 #ifdef _WIN32
@@ -7412,6 +7472,36 @@ void GuiApplication::SyncIpOnlyPolicyUi() {
   }
 }
 
+bool GuiApplication::SaveKeyVaultSettingsFromUi(bool gallery_window) {
+  auto& main = ui_->Window(gallery_window);
+  const auto directory = path_manager_->GetConfigPath();
+  auto config = keyvault::LoadConfig(directory);
+  const auto port = ParsePort(main->get_keyvault_port_draft());
+  if (!port) {
+    main->set_settings_save_error(UiText(localization::keyvault_port_invalid[localization_language_index_]));
+    return false;
+  }
+  const std::string token(main->get_keyvault_token_draft());
+  const bool changed = config.enabled != main->get_keyvault_enabled_draft() ||
+                       config.port != static_cast<unsigned>(*port) ||
+                       config.host_sync != main->get_keyvault_host_sync_draft() ||
+                       config.controller_fetch != main->get_keyvault_fetch_draft() || !token.empty();
+  if (!changed) return true;
+  config.enabled = main->get_keyvault_enabled_draft();
+  config.port = static_cast<unsigned>(*port);
+  config.host_sync = main->get_keyvault_host_sync_draft();
+  config.controller_fetch = main->get_keyvault_fetch_draft();
+  if ((!token.empty() && !keyvault::SaveToken(directory, token)) || !keyvault::SaveConfig(directory, config)) {
+    main->set_settings_save_error(UiText(localization::keyvault_save_failed[localization_language_index_]));
+    return false;
+  }
+  main->set_keyvault_token_draft("");
+  main->set_keyvault_has_token(keyvault::HasToken(directory));
+  ReloadKeyVault();
+  LOG_INFO("KeyVault settings saved (enabled={}, port={})", config.enabled, config.port);
+  return true;
+}
+
 bool GuiApplication::PersistSettingsFromUi(bool gallery_window) {
 #ifdef _WIN32
   // A later setter can fail after earlier values were persisted. Reconcile
@@ -7421,6 +7511,7 @@ bool GuiApplication::PersistSettingsFromUi(bool gallery_window) {
 #endif
   auto& main = ui_->Window(gallery_window);
   main->set_settings_save_error("");
+  if (!SaveKeyVaultSettingsFromUi(gallery_window)) return false;
   const bool ip_only = main->get_ip_only_draft();
   const bool saved_ip_only = config_center_->IsIpDirectOnly();
   const bool change_ip_only = ip_only != saved_ip_only;

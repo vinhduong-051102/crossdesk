@@ -40,6 +40,12 @@ struct Config {
 };
 
 Config LoadConfig(const std::filesystem::path& config_directory);
+// Writes the edited fields to keyvault.json, keeping the others.
+bool SaveConfig(const std::filesystem::path& config_directory, const Config& config);
+// True if a bearer token is stored (importing keyvault.token on first use).
+bool HasToken(const std::filesystem::path& config_directory);
+// Replaces the bearer token in the credential store (keyvault.token as fallback).
+bool SaveToken(const std::filesystem::path& config_directory, const std::string& token);
 
 // Clears its contents on destruction.
 struct SecretString {
@@ -70,7 +76,12 @@ class Client {
  public:
   // Loads the bearer token (importing keyvault.token on first use).
   Client(const std::filesystem::path& config_directory, unsigned port);
+  // Uses `token` instead of the stored one, for testing a new token.
+  Client(unsigned port, SecretString token);
   bool HasToken() const { return !token_.empty(); }
+
+  // Checks that KeyVault answers, accepts the token and offers login_upsert.
+  void CheckConnection();
 
   // Finds the single login tagged crossdesk.host whose web target equals
   // `address`. Throws NotFound / Ambiguous.
@@ -85,11 +96,14 @@ class Client {
                                 const std::string& reason);
 
  private:
+  // Returns the "result" of a successful JSON-RPC call.
+  nlohmann::json Rpc(const std::string& method, const nlohmann::json& params);
   // Returns the parsed JSON text of a successful tools/call result.
   nlohmann::json CallTool(const std::string& name, const nlohmann::json& arguments);
   unsigned port_;
   SecretString token_;
   unsigned next_id_ = 1;
+  int read_timeout_sec_ = 0;  // 0: long enough for the user's approval
 };
 
 // First local address inside the Tailscale range 100.64.0.0/10, or empty.
