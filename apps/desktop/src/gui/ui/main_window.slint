@@ -733,7 +733,7 @@ export component MainWindow inherits Window {
             root.request-lan-connection(root.remote-id-input, "", false, root.keyvault-entry-id);
         } else { root.connect-requested(root.remote-id-input); }
     }
-    public function request-lan-connection(address: string, password: string, remember: bool, entry_id: string = "") {
+    public function request-lan-connection(address: string, password: string, remember: bool, entry_id: string) {
         if !root.ip-direct-enabled || root.connection-pending || root.lan-connecting || root.lan-open { return; }
         root.keyvault-entry-id = entry_id;
         root.lan-access-password = password;
