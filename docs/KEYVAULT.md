@@ -8,7 +8,12 @@ Bản build này lưu mật khẩu truy cập IP trực tiếp (LAN) vào KeyVau
   - Khi bạn đổi mật khẩu của mục trong KeyVault: CrossDesk tự áp dụng sau tối đa `interval_sec` giây.
   - Mật khẩu phải gồm đúng 6 chữ cái hoặc chữ số. Giá trị khác bị bỏ qua.
 - **Máy điều khiển (controller)**
-  - Để trống ô mật khẩu khi kết nối IP trực tiếp. CrossDesk sẽ lấy mật khẩu từ KeyVault theo địa chỉ máy.
+  - Trên thẻ **Điều khiển từ xa** (chế độ IP), bấm **Chọn từ KeyVault** để mở danh sách máy đã đăng ký trong KeyVault Client. Danh sách có ô tìm kiếm (theo tên máy hoặc địa chỉ) và nút làm mới; **máy bạn đang dùng luôn được loại khỏi danh sách**.
+  - Chọn một máy: CrossDesk điền địa chỉ IP vào ô nhập và ghi nhớ mục KeyVault tương ứng. Khi kết nối, CrossDesk lấy mật khẩu của **đúng mục đó**, nên không bị nhầm khi nhiều mục trùng địa chỉ. Sửa tay địa chỉ IP thì CrossDesk bỏ mục đã chọn và tra lại theo địa chỉ.
+  - Trong hộp thoại mật khẩu IP trực tiếp: để trống ô mật khẩu, CrossDesk hiện nút **Lấy từ KeyVault**. Bấm nút đó, CrossDesk báo **Chờ KeyVault phê duyệt** trong lúc KeyVault Client hỏi bạn, nhận mật khẩu rồi tự kết nối. Mật khẩu không hiện ra màn hình và không được lưu vào cấu hình.
+  - Trong **DeskHub**, hộp thoại thêm thiết bị theo IP cũng chọn thiết bị từ KeyVault và lấy mật khẩu từ KeyVault theo cùng cách.
+  - Mỗi dòng trong danh sách hiển thị quyền truy cập của mục: **Luôn cho phép** (xanh), **Hỏi mỗi lần** (vàng), **Không bao giờ** (đỏ; dòng này không chọn được).
+  - Cách cũ vẫn dùng được: để trống ô mật khẩu khi kết nối, CrossDesk tra mật khẩu theo địa chỉ máy trong KeyVault.
 
 Cần KeyVault Client hỗ trợ tool `login_upsert` (nhánh `feat/crossdesk-bridge`).
 
@@ -47,3 +52,5 @@ Cần KeyVault Client hỗ trợ tool `login_upsert` (nhánh `feat/crossdesk-bri
 
 - Không đồng bộ trước khi đăng nhập Windows: dịch vụ chạy trước khi đăng nhập không đọc được KeyVault của người dùng.
 - Mỗi lần kiểm tra thêm một dòng vào nhật ký agent của KeyVault (giữ 200 dòng gần nhất).
+- Danh sách thiết bị chỉ hiện các mục gắn `app:crossdesk.host` có địa chỉ hợp lệ; mục chưa đăng ký agent CrossDesk vẫn hiện nhưng không dùng được để tra mật khẩu.
+- Nếu KeyVault Client trả lời chậm, CrossDesk chờ ở trạng thái **Chờ KeyVault phê duyệt**; có thể huỷ bằng nút Huỷ trong hộp thoại kết nối.

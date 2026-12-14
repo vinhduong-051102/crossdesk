@@ -1,6 +1,7 @@
 #include "keyvault/keyvault_sync.h"
 
 #include <algorithm>
+#include <cctype>
 #include <chrono>
 #include <condition_variable>
 #include <mutex>
@@ -23,6 +24,14 @@ namespace {
 constexpr char kPullReason[] = "Đồng bộ mật khẩu truy cập CrossDesk của máy này";
 constexpr char kPushReason[] = "CrossDesk vừa đổi mật khẩu truy cập của máy này, lưu bản mới vào KeyVault";
 constexpr char kCreateReason[] = "Lưu mật khẩu truy cập CrossDesk của máy này vào KeyVault lần đầu";
+
+std::string Trim2(const std::string& text) {
+  const auto not_space = [](unsigned char c) { return !std::isspace(c); };
+  auto out = text;
+  out.erase(out.begin(), std::find_if(out.begin(), out.end(), not_space));
+  out.erase(std::find_if(out.rbegin(), out.rend(), not_space).base(), out.end());
+  return out;
+}
 }  // namespace
 
 std::string LocalDeviceName() {
@@ -52,6 +61,7 @@ struct HostPasswordSync::State {
   // applying: handed to the GUI, not committed yet; to_apply: waiting for the GUI.
   SecretString current, synced, applying, to_apply;
   std::string status;
+  std::string self_entry_id;
 
   void SetStatus(const std::string& text, bool warn) {
     std::lock_guard lock(mutex);
@@ -92,6 +102,10 @@ void HostPasswordSync::State::Run(std::shared_ptr<State> self) {
       if (!push) {
         try {
           const auto entry = client.FindHost(s.address);
+          {
+            std::lock_guard lock(s.mutex);
+            s.self_entry_id = entry.id;
+          }
           auto remote = client.GetPassword(entry.id, kPullReason);
           std::lock_guard lock(s.mutex);
           if (s.stop) return;
@@ -113,9 +127,11 @@ void HostPasswordSync::State::Run(std::shared_ptr<State> self) {
           create = true;  // no login for this host yet: publish the current password
         }
       }
-      client.StoreHostPassword(s.address, "CrossDesk " + s.device_name, s.device_name, local.value,
-                               create ? kCreateReason : kPushReason);
+      const auto entry_id = client.StoreHostPassword(
+          s.address, "CrossDesk " + s.device_name, s.device_name, local.value,
+          create ? kCreateReason : kPushReason);
       std::lock_guard lock(s.mutex);
+      if (!entry_id.empty()) s.self_entry_id = entry_id;
       if (s.stop) return;
       if (s.current.value == local.value) {
         s.synced = SecretString(local.value);
@@ -207,6 +223,11 @@ std::string HostPasswordSync::Status() const {
 
 std::string HostPasswordSync::address() const { return state_->address; }
 
+std::string HostPasswordSync::self_entry_id() const {
+  std::lock_guard lock(state_->mutex);
+  return state_->self_entry_id;
+}
+
 // ---------------------------------------------------------------------------
 // PasswordFetch
 
@@ -217,16 +238,27 @@ struct PasswordFetch::State {
 };
 
 PasswordFetch::PasswordFetch(const Config& config, const std::filesystem::path& config_directory,
-                             const std::string& address)
+                             const std::string& address, const std::string& entry_id)
     : state_(std::make_shared<State>()) {
-  std::thread([state = state_, port = config.port, directory = config_directory, address]() {
+  std::thread([state = state_, port = config.port, directory = config_directory, address,
+               entry_id]() {
     FetchResult result;
     try {
       Client client(directory, port);
       if (!client.HasToken()) throw Error(Error::Unauthorized, "KeyVault token is not configured");
-      const auto entry = client.FindHost(address);
-      result.password =
-          client.GetPassword(entry.id, "Kết nối CrossDesk tới " + lan::NormalizeAddress(address));
+      const auto id = Trim2(entry_id);
+      if (!id.empty()) {
+        // Direct lookup: avoids the Ambiguous error when several logins share
+        // an address, and does not need another search round-trip.
+        result.password = client.GetPassword(id, "Kết nối CrossDesk tới máy đã chọn trong KeyVault");
+      } else {
+        const auto entry = client.FindHost(address);
+        result.password =
+            client.GetPassword(entry.id, "Kết nối CrossDesk tới " + lan::NormalizeAddress(address));
+      }
+    } catch (const Error& error) {
+      result.error = error.what();
+      result.error_kind = error.kind;
     } catch (const std::exception& error) {
       result.error = error.what();
     }
@@ -241,6 +273,55 @@ std::optional<FetchResult> PasswordFetch::Take() {
   if (!state_->done || state_->taken) return std::nullopt;
   state_->taken = true;
   return std::optional<FetchResult>(std::move(state_->result));
+}
+
+// ---------------------------------------------------------------------------
+// HostListFetch
+
+struct HostListFetch::State {
+  std::mutex mutex;
+  bool done = false, taken = false;
+  HostListResult result;
+};
+
+HostListFetch::HostListFetch(const Config& config, const std::filesystem::path& config_directory,
+                             std::string self_entry_id, std::string listener_address,
+                             std::vector<std::string> extra_local_addresses,
+                             std::string local_device_name)
+    : HostListFetch(config, config_directory,
+                    CollectLocalAddresses({}, listener_address, std::move(extra_local_addresses)),
+                    std::move(local_device_name), std::move(self_entry_id)) {}
+
+HostListFetch::HostListFetch(const Config& config, const std::filesystem::path& config_directory,
+                             std::set<std::string> local_addresses, std::string local_device_name,
+                             std::string self_entry_id)
+    : state_(std::make_shared<State>()) {
+  std::thread([state = state_, port = config.port, directory = config_directory,
+               addresses = std::move(local_addresses), name = std::move(local_device_name),
+               self_id = std::move(self_entry_id)]() {
+    HostListResult result;
+    try {
+      Client client(directory, port);
+      if (!client.HasToken()) throw Error(Error::Unauthorized, "KeyVault token is not configured");
+      const auto all = client.ListHosts();
+      result.hosts = FilterCurrentDeviceHosts(all, addresses, name, self_id);
+    } catch (const Error& error) {
+      result.error = error.what();
+      result.error_kind = error.kind;
+    } catch (const std::exception& error) {
+      result.error = error.what();
+    }
+    std::lock_guard lock(state->mutex);
+    state->result = std::move(result);
+    state->done = true;
+  }).detach();
+}
+
+std::optional<HostListResult> HostListFetch::Take() {
+  std::lock_guard lock(state_->mutex);
+  if (!state_->done || state_->taken) return std::nullopt;
+  state_->taken = true;
+  return std::optional<HostListResult>(std::move(state_->result));
 }
 
 }  // namespace crossdesk::keyvault

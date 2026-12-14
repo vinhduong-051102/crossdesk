@@ -241,6 +241,25 @@ inline int ApplyMainWindowStrings(
   strings.set_keyvault_fetch(Text(localization::keyvault_fetch[language]));
   strings.set_keyvault_test(Text(localization::keyvault_test[language]));
   strings.set_keyvault_hint(Text(localization::keyvault_hint[language]));
+  auto& kv_strings = window->global<ui::KeyVaultStrings>();
+  kv_strings.set_pick_host(Text(localization::keyvault_pick_host[language]));
+  kv_strings.set_search_placeholder(Text(localization::keyvault_search_placeholder[language]));
+  kv_strings.set_refresh(Text(localization::keyvault_refresh[language]));
+  kv_strings.set_loading_hosts(Text(localization::keyvault_loading_hosts[language]));
+  kv_strings.set_no_hosts(Text(localization::keyvault_no_hosts[language]));
+  kv_strings.set_no_matching_hosts(Text(localization::keyvault_no_matching_hosts[language]));
+  kv_strings.set_access_always(Text(localization::keyvault_access_always[language]));
+  kv_strings.set_access_ask(Text(localization::keyvault_access_ask[language]));
+  kv_strings.set_access_never(Text(localization::keyvault_access_never[language]));
+  kv_strings.set_get_password(Text(localization::keyvault_get_password[language]));
+  kv_strings.set_waiting_approval(Text(localization::keyvault_waiting_approval[language]));
+  kv_strings.set_password_selected(Text(localization::keyvault_password_selected[language]));
+  kv_strings.set_manual_password(Text(localization::keyvault_manual_password[language]));
+  kv_strings.set_error_denied(Text(localization::keyvault_error_denied[language]));
+  kv_strings.set_error_not_found(Text(localization::keyvault_error_not_found[language]));
+  kv_strings.set_error_ambiguous(Text(localization::keyvault_error_ambiguous[language]));
+  kv_strings.set_error_unauthorized(Text(localization::keyvault_test_unauthorized[language]));
+  kv_strings.set_error_unavailable(Text(localization::keyvault_test_unavailable[language]));
   strings.set_file_save_path(
       Text(localization::file_transfer_save_path[language]));
   strings.set_default_desktop(Text(localization::default_desktop[language]));

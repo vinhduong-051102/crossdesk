@@ -1486,6 +1486,8 @@ struct GuiApplication::SlintUi {
     std::string id, action, file;
     // Only explicit add-device requests carry credentials; never persisted.
     std::optional<std::string> password;
+    // KeyVault entry whose password is fetched on connect; never persisted.
+    std::string keyvault_entry_id;
     bool remember_password = false;
     enum class State { Queued, Running, AwaitingPassword, Finished };
     State state = State::Queued;
@@ -1581,6 +1583,11 @@ struct GuiApplication::SlintUi {
   // KeyVault "Test connection": Error::Kind, or -1 when it succeeded.
   std::future<int> keyvault_check;
   bool keyvault_check_gallery = false;
+  // KeyVault device picker: one shared, already-filtered model for both windows.
+  std::shared_ptr<slint::VectorModel<ui::KeyVaultHostItem>> keyvault_host_model =
+      std::make_shared<slint::VectorModel<ui::KeyVaultHostItem>>();
+  std::string keyvault_host_query;     // current search text
+  std::string keyvault_host_signature; // change detection for the pushed model
   std::future<feedback::ExportResult> diagnostic_export;
   std::string diagnostic_saved_path;
   WindowDragState main_drag, gallery_drag;
@@ -2426,6 +2433,18 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
         return AddGalleryDevice(std::string(endpoint), std::string(password),
                                 std::string(group), remember, true);
       });
+  main->on_gallery_add_ip_keyvault(
+      [this](slint::SharedString endpoint, slint::SharedString entry_id,
+             slint::SharedString group, bool remember) {
+        // The password is fetched from KeyVault on connect; never typed here.
+        return AddGalleryDevice(std::string(endpoint), "", std::string(group),
+                                remember, true, std::string(entry_id));
+      });
+  main->on_keyvault_refresh_hosts([this] { RefreshKeyVaultHosts(); });
+  main->on_keyvault_search_changed([this](slint::SharedString query) {
+    ui_->keyvault_host_query = std::string(query);
+    SyncKeyVaultHostModels();
+  });
   main->on_gallery_import_recent([this](slint::SharedString group) {
     return ImportGalleryRecent(std::string(group));
   });
@@ -2705,9 +2724,12 @@ void GuiApplication::BindMainCallbacks(bool gallery_window) {
     try {
       const auto lan_port = lan::ParsePort(std::string(port));
       // An empty password asks KeyVault Client; ConnectLan runs when it answers.
-      if (password.empty() && LanAvailable() &&
-          ConnectLanWithKeyVault(std::string(address), lan_port, remember,
-                                 main->get_gallery_mode())) {
+      // A device picked from the KeyVault list connects by its entry id, which
+      // avoids the ambiguous-address case; an empty id falls back to lookup.
+      if (password.empty() && LanAvailable() && KeyVaultPickerEnabled() &&
+          ConnectLanKeyVaultEntry(std::string(main->get_keyvault_entry_id()),
+                                  std::string(address), lan_port, remember,
+                                  main->get_gallery_mode())) {
         main->set_lan_connecting(true);
         main->set_lan_message("");
         return;
@@ -3755,6 +3777,9 @@ void GuiApplication::Tick() {
   TickLocalHost();
 #endif
   TickLan();
+  // KeyVault picker state (host list, load state, pending approval) follows
+  // the LAN tick that completes fetches, on every GUI update.
+  SyncKeyVaultHostModels();
   TickControllerTrust();
   TickMicrophone();
   auto& lan_dialog = ui_->Window(ui_->wall->get_lan_open());
@@ -7948,7 +7973,7 @@ void GuiApplication::ConnectFromUi(const std::string& input) {
     for (const auto& [_, recent] : recent_connections_)
       if (recent.remote_id == input && !recent.lan.address.empty()) {
         ui_->main->invoke_request_lan_connection(
-            UiText(lan::FormatEndpoint(recent.lan.address, recent.lan.port)), "", false);
+            UiText(lan::FormatEndpoint(recent.lan.address, recent.lan.port)), "", false, UiText(""));
         return;
       }
     return;
@@ -8964,10 +8989,70 @@ void GuiApplication::SaveGalleryWindowState() {
   }
 }
 
+void GuiApplication::SyncKeyVaultHostModels() {
+  const bool enabled = KeyVaultPickerEnabled();
+  const bool loading = enabled && KeyVaultHostsLoading();
+  std::string error;
+  if (enabled && !loading) error = KeyVaultHostsError();
+  // Rebuild the shared model only when the runtime list, the load state, or
+  // the search query changed; the local device is already filtered out by
+  // RefreshKeyVaultHosts(), so the model never offers this machine.
+  std::string signature = !enabled ? "off"
+      : loading ? "loading"
+      : !error.empty() ? "error:" + error
+      : "ready";
+  if (enabled && !loading && error.empty()) {
+    for (const auto& host : KeyVaultHosts()) {
+      signature += "|" + host.id + "," + host.title + "," + host.username +
+                   "," + host.agent_access;
+      for (const auto& address : host.hosts) signature += "," + address;
+    }
+  }
+  signature += "|q:" + ui_->keyvault_host_query;
+  if (signature != ui_->keyvault_host_signature) {
+    ui_->keyvault_host_signature = std::move(signature);
+    std::vector<ui::KeyVaultHostItem> items;
+    if (enabled && !loading && error.empty()) {
+      const auto contains = [](const std::string& hay, const std::string& needle) {
+        if (needle.empty()) return true;
+        return std::search(hay.begin(), hay.end(), needle.begin(), needle.end(),
+                           [](char a, char b) {
+                             return std::tolower(static_cast<unsigned char>(a)) ==
+                                    std::tolower(static_cast<unsigned char>(b));
+                           }) != hay.end();
+      };
+      for (const auto& host : KeyVaultHosts()) {
+        const auto address = host.hosts.empty() ? std::string() : host.hosts.front();
+        if (!contains(host.title, ui_->keyvault_host_query) &&
+            !contains(address, ui_->keyvault_host_query))
+          continue;
+        ui::KeyVaultHostItem item;
+        item.entry_id = UiText(host.id);
+        item.title = UiText(host.title);
+        item.address = UiText(address);
+        item.subtitle = UiText(host.username);
+        item.access = UiText(host.agent_access);
+        items.push_back(std::move(item));
+      }
+    }
+    ui_->keyvault_host_model->set_vector(std::move(items));
+  }
+  const bool has_any = enabled && !KeyVaultHosts().empty();
+  for (auto& window : {ui_->main, ui_->wall}) {
+    window->set_keyvault_hosts(ui_->keyvault_host_model);
+    window->set_keyvault_available(enabled);
+    window->set_keyvault_has_any_hosts(has_any);
+    window->set_keyvault_hosts_loading(loading);
+    window->set_keyvault_hosts_error(UiText(error));
+    window->set_keyvault_approval_pending(KeyVaultFetchPending());
+  }
+}
+
 bool GuiApplication::AddGalleryDevice(const std::string& input,
                                       const std::string& password,
                                       const std::string& group,
-                                      bool remember_password, bool direct) {
+                                      bool remember_password, bool direct,
+                                      const std::string& keyvault_entry_id) {
   const auto error = [this](const char* zh) {
     ui_->wall->set_gallery_notice(UiText(
         localization::Literal(zh, localization_language_index_).c_str()));
@@ -8984,7 +9069,9 @@ bool GuiApplication::AddGalleryDevice(const std::string& input,
           ui_->wall->global<ui::LanStrings>().invoke_error_message(UiText(e.what())));
       return false;
     }
-    if (!lan::ValidPassword(password))
+    // A KeyVault-sourced request fetches the password on connect, so there
+    // is no typed password to validate here.
+    if (keyvault_entry_id.empty() && !lan::ValidPassword(password))
       return error("访问密码必须为 6 位英文字母或数字，区分大小写。");
   } else {
     id = gallery::Workspace::NormalizeId(input);
@@ -9024,7 +9111,10 @@ bool GuiApplication::AddGalleryDevice(const std::string& input,
   SlintUi::BatchOperation operation;
   operation.id = id;
   operation.action = "connect";
-  operation.password = password;
+  // KeyVault requests carry no password: the pump leaves it empty and the
+  // connect path fetches it from KeyVault Client instead.
+  if (keyvault_entry_id.empty()) operation.password = password;
+  operation.keyvault_entry_id = keyvault_entry_id;
   operation.remember_password = remember_password;
   ui_->batch_operations.push_back(std::move(operation));
   if (!direct) ui_->gallery_requested_auth = id;
@@ -9949,7 +10039,7 @@ void GuiApplication::SyncGallery() {
   int running = std::count_if(
       ui_->batch_operations.begin(), ui_->batch_operations.end(),
       [](const auto& t) { return t.state == OperationState::Running; });
-  std::string next_lan_endpoint, next_lan_password;
+  std::string next_lan_endpoint, next_lan_password, next_lan_entry_id;
   bool remember_lan_password = false;
   for (auto& operation : ui_->batch_operations) {
     if (!IdConnectionsAllowed() && operation.action == "connect" &&
@@ -9978,6 +10068,7 @@ void GuiApplication::SyncGallery() {
                 found != ui_->gallery.lan_endpoints.end()) {
               next_lan_endpoint = found->second;
               if (operation.password) next_lan_password = std::move(*operation.password);
+              next_lan_entry_id = operation.keyvault_entry_id;
               remember_lan_password = operation.remember_password;
             }
           } else {
@@ -10085,7 +10176,7 @@ void GuiApplication::SyncGallery() {
   // removing the queued request, outside iteration over batch_operations.
   if (!next_lan_endpoint.empty())
     ui_->wall->invoke_request_lan_connection(UiText(next_lan_endpoint), UiText(next_lan_password),
-                                             remember_lan_password);
+                                             remember_lan_password, UiText(next_lan_entry_id));
   SaveGalleryWindowState();
 
   auto& wall = ui_->gallery;

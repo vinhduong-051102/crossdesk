@@ -13,8 +13,11 @@
 #include <filesystem>
 #include <nlohmann/json.hpp>
 #include <optional>
+#include <set>
 #include <stdexcept>
 #include <string>
+#include <string_view>
+#include <vector>
 
 namespace crossdesk::keyvault {
 
@@ -70,6 +73,8 @@ struct Error : std::runtime_error {
 
 struct HostEntry {
   std::string id, title, username;
+  std::vector<std::string> hosts;
+  std::string agent_access;
 };
 
 class Client {
@@ -83,6 +88,8 @@ class Client {
   // Checks that KeyVault answers, accepts the token and offers login_upsert.
   void CheckConnection();
 
+  // Lists all logins tagged crossdesk.host that carry at least one valid host.
+  std::vector<HostEntry> ListHosts();
   // Finds the single login tagged crossdesk.host whose web target equals
   // `address`. Throws NotFound / Ambiguous.
   HostEntry FindHost(const std::string& address);
@@ -105,6 +112,32 @@ class Client {
   unsigned next_id_ = 1;
   int read_timeout_sec_ = 0;  // 0: long enough for the user's approval
 };
+
+// Collects normalized local IP addresses from lan::LocalIpInterfaces(false)
+// (including Tailscale 100.64.0.0/10 and LAN interfaces), plus optional
+// configured_host_address (from keyvault.json), active LAN listener_address,
+// and any extra_addresses snapshot.
+std::set<std::string> CollectLocalAddresses(
+    const std::string& configured_host_address = {},
+    const std::string& listener_address = {},
+    const std::vector<std::string>& extra_addresses = {});
+
+// True if `entry` represents the current device:
+//  - `entry.id` equals non-empty `self_entry_id`, or
+//  - any host in `entry.hosts` matches a normalized IP in `local_addresses`, or
+//  - any host in `entry.hosts` matches `local_device_name` case-insensitively
+//    (bare hostname or MagicDNS / FQDN `<hostname>.<tailnet>`).
+bool IsCurrentDeviceHost(const HostEntry& entry,
+                         const std::set<std::string>& local_addresses,
+                         std::string_view local_device_name,
+                         std::string_view self_entry_id = {});
+
+// Filters out all entries belonging to the current device.
+std::vector<HostEntry> FilterCurrentDeviceHosts(
+    const std::vector<HostEntry>& entries,
+    const std::set<std::string>& local_addresses,
+    std::string_view local_device_name,
+    std::string_view self_entry_id = {});
 
 // First local address inside the Tailscale range 100.64.0.0/10, or empty.
 std::string DetectTailscaleAddress();

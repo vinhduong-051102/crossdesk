@@ -812,6 +812,22 @@ inline constexpr TranslationRow kTranslationRows[] = {
   {"请先粘贴 KeyVault Client 的令牌。", {"请先粘贴 KeyVault Client 的令牌。", "Paste the KeyVault Client token first.", "Сначала вставьте токен KeyVault Client.", "請先貼上 KeyVault Client 的權杖。", "先に KeyVault Client のトークンを貼り付けてください。", "먼저 KeyVault Client 토큰을 붙여 넣으세요.", "Fügen Sie zuerst das Token von KeyVault Client ein.", "Collez d’abord le jeton de KeyVault Client.", "Pega primero el token de KeyVault Client.", "Cole primeiro o token do KeyVault Client.", "Önce KeyVault Client belirtecini yapıştırın.", "הדביקו קודם את האסימון של KeyVault Client.", "Hãy dán token của KeyVault Client trước."}},
   {"KeyVault 端口无效，请输入 1 到 65535 之间的数字。", {"KeyVault 端口无效，请输入 1 到 65535 之间的数字。", "The KeyVault port is invalid. Enter a number from 1 to 65535.", "Неверный порт KeyVault. Введите число от 1 до 65535.", "KeyVault 連接埠無效，請輸入 1 到 65535 之間的數字。", "KeyVault のポートが無効です。1～65535 の数値を入力してください。", "KeyVault 포트가 올바르지 않습니다. 1~65535 사이의 숫자를 입력하세요.", "Der KeyVault-Port ist ungültig. Geben Sie eine Zahl von 1 bis 65535 ein.", "Le port KeyVault n’est pas valide. Saisissez un nombre entre 1 et 65535.", "El puerto de KeyVault no es válido. Introduce un número entre 1 y 65535.", "A porta do KeyVault é inválida. Digite um número de 1 a 65535.", "KeyVault bağlantı noktası geçersiz. 1 ile 65535 arasında bir sayı girin.", "פורט KeyVault אינו תקין. הזינו מספר בין 1 ל-65535.", "Cổng KeyVault không hợp lệ. Hãy nhập số từ 1 đến 65535."}},
   {"无法保存 KeyVault 设置，请重试。", {"无法保存 KeyVault 设置，请重试。", "Cannot save the KeyVault settings. Try again.", "Не удалось сохранить настройки KeyVault. Повторите попытку.", "無法儲存 KeyVault 設定，請重試。", "KeyVault の設定を保存できません。もう一度お試しください。", "KeyVault 설정을 저장할 수 없습니다. 다시 시도하세요.", "Die KeyVault-Einstellungen konnten nicht gespeichert werden. Versuchen Sie es erneut.", "Impossible d’enregistrer les réglages KeyVault. Réessayez.", "No se pudo guardar la configuración de KeyVault. Inténtalo de nuevo.", "Não foi possível salvar as configurações do KeyVault. Tente novamente.", "KeyVault ayarları kaydedilemedi. Yeniden deneyin.", "לא ניתן לשמור את הגדרות KeyVault. נסו שוב.", "Không lưu được cài đặt KeyVault, hãy thử lại."}},
+  {"从 KeyVault 选择", {"从 KeyVault 选择", "Choose from KeyVault", "Выбрать из KeyVault", "從 KeyVault 選擇", "KeyVault から選択", "KeyVault에서 선택", "Aus KeyVault wählen", "Choisir depuis KeyVault", "Elegir de KeyVault", "Escolher do KeyVault", "KeyVault’tan seç", "בחירה מ-KeyVault", "Chọn từ KeyVault"}},
+  {"搜索设备名称或 IP", {"搜索设备名称或 IP", "Search device name or IP", "Поиск по имени или IP", "搜尋裝置名稱或 IP", "デバイス名または IP を検索", "기기 이름 또는 IP 검색", "Gerätename oder IP suchen", "Rechercher un nom ou une IP", "Buscar nombre o IP", "Pesquisar nome ou IP", "Cihaz adı veya IP ara", "חיפוש שם מכשיר או IP", "Tìm tên máy hoặc địa chỉ IP"}},
+  {"刷新设备列表", {"刷新设备列表", "Refresh device list", "Обновить список устройств", "重新整理裝置清單", "デバイス一覧を更新", "기기 목록 새로고침", "Geräteliste aktualisieren", "Actualiser la liste des appareils", "Actualizar lista de dispositivos", "Atualizar lista de dispositivos", "Cihaz listesini yenile", "רענון רשימת המכשירים", "Làm mới danh sách máy"}},
+  {"正在从 KeyVault 加载设备…", {"正在从 KeyVault 加载设备…", "Loading devices from KeyVault…", "Загрузка устройств из KeyVault…", "正在從 KeyVault 載入裝置…", "KeyVault からデバイスを読み込み中…", "KeyVault에서 기기를 불러오는 중…", "Geräte werden aus KeyVault geladen…", "Chargement des appareils depuis KeyVault…", "Cargando dispositivos desde KeyVault…", "Carregando dispositivos do KeyVault…", "KeyVault’tan cihazlar yükleniyor…", "טוען מכשירים מ-KeyVault…", "Đang tải danh sách máy từ KeyVault…"}},
+  {"KeyVault 中暂无其他 CrossDesk 设备", {"KeyVault 中暂无其他 CrossDesk 设备", "No other CrossDesk devices in KeyVault", "В KeyVault нет других устройств CrossDesk", "KeyVault 中暫無其他 CrossDesk 裝置", "KeyVault に他の CrossDesk デバイスがありません", "KeyVault에 다른 CrossDesk 기기가 없습니다", "Keine weiteren CrossDesk-Geräte in KeyVault", "Aucun autre appareil CrossDesk dans KeyVault", "No hay otros dispositivos CrossDesk en KeyVault", "Nenhum outro dispositivo CrossDesk no KeyVault", "KeyVault’ta başka CrossDesk cihazı yok", "אין מכשירי CrossDesk נוספים ב-KeyVault", "Chưa có máy CrossDesk nào khác trong KeyVault"}},
+  {"未找到匹配的设备", {"未找到匹配的设备", "No matching devices found", "Подходящие устройства не найдены", "找不到相符的裝置", "一致するデバイスが見つかりません", "일치하는 기기를 찾을 수 없습니다", "Keine passenden Geräte gefunden", "Aucun appareil correspondant trouvé", "No se encontraron dispositivos coincidentes", "Nenhum dispositivo correspondente encontrado", "Eşleşen cihaz bulunamadı", "לא נמצאו מכשירים תואמים", "Không tìm thấy máy phù hợp"}},
+  {"始终允许", {"始终允许", "Always allow", "Всегда разрешать", "一律允許", "常に許可", "항상 허용", "Immer erlauben", "Toujours autoriser", "Permitir siempre", "Permitir sempre", "Her zaman izin ver", "לאפשר תמיד", "Luôn cho phép"}},
+  {"每次询问", {"每次询问", "Ask every time", "Спрашивать каждый раз", "每次詢問", "毎回確認", "매번 묻기", "Jedes Mal fragen", "Demander à chaque fois", "Preguntar siempre", "Perguntar sempre", "Her seferinde sor", "לשאול בכל פעם", "Hỏi mỗi lần"}},
+  {"禁止访问", {"禁止访问", "Blocked", "Запрещено", "禁止存取", "ブロック済み", "차단됨", "Blockiert", "Bloqué", "Bloqueado", "Bloqueado", "Engellendi", "חסום", "Không cho phép"}},
+  {"从 KeyVault 获取", {"从 KeyVault 获取", "Get from KeyVault", "Взять из KeyVault", "從 KeyVault 取得", "KeyVault から取得", "KeyVault에서 가져오기", "Aus KeyVault abrufen", "Obtenir depuis KeyVault", "Obtener de KeyVault", "Obter do KeyVault", "KeyVault’tan al", "קבלה מ-KeyVault", "Lấy từ KeyVault"}},
+  {"正在等待 KeyVault Client 授权获取密码…", {"正在等待 KeyVault Client 授权获取密码…", "Waiting for KeyVault Client to provide password…", "Ожидание подтверждения пароля в KeyVault Client…", "正在等待 KeyVault Client 授權取得密碼…", "KeyVault Client のパスワード承認を待機中…", "KeyVault Client의 비밀번호 승인을 기다리는 중…", "Warten auf Passwortfreigabe in KeyVault Client…", "En attente de l’autorisation du mot de passe dans KeyVault Client…", "Esperando aprobación de contraseña en KeyVault Client…", "Aguardando aprovação da senha no KeyVault Client…", "KeyVault Client’tan parola onayı bekleniyor…", "ממתין לאישור הסיסמה ב-KeyVault Client…", "Đang chờ KeyVault Client cho phép lấy mật khẩu…"}},
+  {"连接时从 KeyVault 自动获取", {"连接时从 KeyVault 自动获取", "Fetched from KeyVault on connect", "Будет получен из KeyVault при подключении", "連線時從 KeyVault 自動取得", "接続時に KeyVault から自動取得", "연결 시 KeyVault에서 자동 가져오기", "Wird beim Verbinden aus KeyVault abgerufen", "Récupéré depuis KeyVault à la connexion", "Se obtendrá de KeyVault al conectar", "Obtida do KeyVault ao conectar", "Bağlanırken KeyVault’tan alınacak", "תתקבל מ-KeyVault בעת ההתחברות", "Tự lấy từ KeyVault khi kết nối"}},
+  {"改为手动输入", {"改为手动输入", "Enter manually", "Ввести вручную", "改為手動輸入", "手動で入力", "직접 입력", "Manuell eingeben", "Saisir manuellement", "Introducir manualmente", "Digitar manualmente", "Elle gir", "הזנה ידנית", "Nhập thủ công"}},
+  {"KeyVault 拒绝了读取此设备密码的请求。", {"KeyVault 拒绝了读取此设备密码的请求。", "KeyVault denied access to this device's password.", "KeyVault отклонил запрос пароля для этого устройства.", "KeyVault 拒絕了讀取此裝置密碼的請求。", "KeyVault がこのデバイスのパスワード取得を拒否しました。", "KeyVault에서 이 기기의 비밀번호 요청을 거부했습니다.", "KeyVault hat den Zugriff auf das Passwort dieses Geräts verweigert.", "KeyVault a refusé l’accès au mot de passe de cet appareil.", "KeyVault denegó el acceso a la contraseña de este dispositivo.", "O KeyVault negou o acesso à senha deste dispositivo.", "KeyVault bu cihazın parolasına erişimi reddetti.", "KeyVault דחה את הגישה לסיסמה של מכשיר זה.", "KeyVault đã từ chối cấp mật khẩu cho thiết bị này."}},
+  {"在 KeyVault 中未找到此设备的密码。", {"在 KeyVault 中未找到此设备的密码。", "No password found in KeyVault for this device.", "Пароль для этого устройства не найден в KeyVault.", "在 KeyVault 中找不到此裝置的密碼。", "KeyVault にこのデバイスのパスワードが見つかりません。", "KeyVault에서 이 기기의 비밀번호를 찾을 수 없습니다.", "Kein Passwort für dieses Gerät in KeyVault gefunden.", "Aucun mot de passe trouvé dans KeyVault pour cet appareil.", "No se encontró contraseña en KeyVault para este dispositivo.", "Nenhuma senha encontrada no KeyVault para este dispositivo.", "KeyVault’ta bu cihaz için parola bulunamadı.", "לא נמצאה סיסמה ב-KeyVault עבור מכשיר זה.", "Không tìm thấy mật khẩu của thiết bị này trong KeyVault."}},
+  {"KeyVault 中有多个匹配此地址的设备，请从列表中选择。", {"KeyVault 中有多个匹配此地址的设备，请从列表中选择。", "Multiple KeyVault entries match this address. Choose a device from the list.", "В KeyVault найдено несколько устройств с этим адресом. Выберите устройство из списка.", "KeyVault 中有多個符合此位址的裝置，請從清單中選擇。", "KeyVault にこのアドレスと一致するデバイスが複数あります。一覧から選択してください。", "KeyVault에 이 주소와 일치하는 기기가 여러 개 있습니다. 목록에서 선택하세요.", "Mehrere KeyVault-Einträge passen zu dieser Adresse. Wählen Sie ein Gerät aus der Liste.", "Plusieurs entrées KeyVault correspondent à cette adresse. Choisissez un appareil dans la liste.", "Varias entradas de KeyVault coinciden con esta dirección. Elige un dispositivo de la lista.", "Várias entradas do KeyVault correspondem a este endereço. Escolha um dispositivo na lista.", "Bu adresle eşleşen birden fazla KeyVault kaydı var. Listeden bir cihaz seçin.", "מספר רשומות ב-KeyVault תואמות לכתובת זו. בחרו מכשיר מהרשימה.", "Có nhiều thiết bị trùng địa chỉ trong KeyVault, hãy chọn từ danh sách."}},
 };
 
 struct NamedTranslation { const char* name; const char* literal; };
@@ -1216,6 +1232,22 @@ inline constexpr NamedTranslation kNamedTranslations[] = {
   {"keyvault_token_missing", "请先粘贴 KeyVault Client 的令牌。"},
   {"keyvault_port_invalid", "KeyVault 端口无效，请输入 1 到 65535 之间的数字。"},
   {"keyvault_save_failed", "无法保存 KeyVault 设置，请重试。"},
+  {"keyvault_pick_host", "从 KeyVault 选择"},
+  {"keyvault_search_placeholder", "搜索设备名称或 IP"},
+  {"keyvault_refresh", "刷新设备列表"},
+  {"keyvault_loading_hosts", "正在从 KeyVault 加载设备…"},
+  {"keyvault_no_hosts", "KeyVault 中暂无其他 CrossDesk 设备"},
+  {"keyvault_no_matching_hosts", "未找到匹配的设备"},
+  {"keyvault_access_always", "始终允许"},
+  {"keyvault_access_ask", "每次询问"},
+  {"keyvault_access_never", "禁止访问"},
+  {"keyvault_get_password", "从 KeyVault 获取"},
+  {"keyvault_waiting_approval", "正在等待 KeyVault Client 授权获取密码…"},
+  {"keyvault_password_selected", "连接时从 KeyVault 自动获取"},
+  {"keyvault_manual_password", "改为手动输入"},
+  {"keyvault_error_denied", "KeyVault 拒绝了读取此设备密码的请求。"},
+  {"keyvault_error_not_found", "在 KeyVault 中未找到此设备的密码。"},
+  {"keyvault_error_ambiguous", "KeyVault 中有多个匹配此地址的设备，请从列表中选择。"},
 };
 inline constexpr const char* kSlintLiterals[] = {
   "此端口已被占用，",
@@ -1913,7 +1945,23 @@ inline constexpr const char* kSlintLiterals[] = {
   X(keyvault_test_old) \
   X(keyvault_token_missing) \
   X(keyvault_port_invalid) \
-  X(keyvault_save_failed)
+  X(keyvault_save_failed) \
+  X(keyvault_pick_host) \
+  X(keyvault_search_placeholder) \
+  X(keyvault_refresh) \
+  X(keyvault_loading_hosts) \
+  X(keyvault_no_hosts) \
+  X(keyvault_no_matching_hosts) \
+  X(keyvault_access_always) \
+  X(keyvault_access_ask) \
+  X(keyvault_access_never) \
+  X(keyvault_get_password) \
+  X(keyvault_waiting_approval) \
+  X(keyvault_password_selected) \
+  X(keyvault_manual_password) \
+  X(keyvault_error_denied) \
+  X(keyvault_error_not_found) \
+  X(keyvault_error_ambiguous)
 
 }  // namespace localization
 }  // namespace crossdesk

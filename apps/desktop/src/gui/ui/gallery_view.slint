@@ -52,6 +52,236 @@ export struct GalleryActionDevice {
     name: string,
     connected: bool,
 }
+export struct KeyVaultHostItem {
+    entry-id: string,
+    title: string,
+    address: string,
+    subtitle: string,
+    access: string,
+}
+
+export global KeyVaultStrings {
+    in-out property <string> pick-host: "Choose from KeyVault";
+    in-out property <string> search-placeholder: "Search device name or IP";
+    in-out property <string> refresh: "Refresh device list";
+    in-out property <string> loading-hosts: "Loading devices from KeyVault…";
+    in-out property <string> no-hosts: "No other CrossDesk devices in KeyVault";
+    in-out property <string> no-matching-hosts: "No matching devices found";
+    in-out property <string> access-always: "Always allow";
+    in-out property <string> access-ask: "Ask every time";
+    in-out property <string> access-never: "Blocked";
+    in-out property <string> get-password: "Get from KeyVault";
+    in-out property <string> waiting-approval: "Waiting for KeyVault Client to provide password…";
+    in-out property <string> password-selected: "Fetched from KeyVault on connect";
+    in-out property <string> manual-password: "Enter manually";
+    in-out property <string> error-denied: "KeyVault denied access to this device's password.";
+    in-out property <string> error-not-found: "No password found in KeyVault for this device.";
+    in-out property <string> error-ambiguous: "Multiple KeyVault entries match this address. Choose a device from the list.";
+    in-out property <string> error-unauthorized: "KeyVault Client rejected the token. Copy the token again and paste it.";
+    in-out property <string> error-unavailable: "Cannot reach KeyVault Client. Make sure it is running, Connect apps (MCP) is on, and the port matches.";
+}
+
+export component KeyVaultHostDropdown inherits FlatSurface {
+    in property <[KeyVaultHostItem]> hosts;
+    in property <bool> has-any-hosts: false;
+    in property <bool> loading: false;
+    in property <string> error;
+    in-out property <string> search-text;
+    callback search-edited(string);
+    callback refresh();
+    callback select-host(KeyVaultHostItem);
+    callback dismiss();
+
+    // The runtime reports stable KeyVault codes; map them to localized text.
+    private function error-text(code: string) -> string {
+        if code == "KeyVaultDenied" { return KeyVaultStrings.error-denied; }
+        if code == "KeyVaultNotFound" { return KeyVaultStrings.error-not-found; }
+        if code == "KeyVaultAmbiguous" { return KeyVaultStrings.error-ambiguous; }
+        if code == "KeyVaultUnauthorized" { return KeyVaultStrings.error-unauthorized; }
+        if code == "KeyVaultUnavailable" { return KeyVaultStrings.error-unavailable; }
+        return code;
+    }
+
+    private property <length> row-height: 46px;
+    private property <length> list-content-height: root.hosts.length * root.row-height;
+    private property <length> body-height: root.loading ? 76px
+        : root.error != "" ? max(64px, error-metrics.preferred-height + 24px)
+        : root.hosts.length == 0 ? 76px
+        : clamp(root.list-content-height, root.row-height, 184px);
+    out property <length> preferred-panel-height: 54px + root.body-height;
+
+    width: 320px;
+    height: root.preferred-panel-height;
+    background: white;
+    outline-color: UiSurface.edge;
+    border-radius: UiRadius.surface;
+    clip: true;
+
+    TouchArea { scroll-event(event) => { accept } }
+
+    FocusScope {
+        width: parent.width;
+        height: parent.height;
+        key-pressed(event) => {
+            if event.text == Key.Escape {
+                root.dismiss();
+                return accept;
+            }
+            return reject;
+        }
+
+        error-metrics := Text {
+            visible: false;
+            width: root.width - 36px;
+            text: root.error-text(root.error);
+            font-size: 11px;
+            wrap: word-wrap;
+            accessible-role: none;
+        }
+
+        search-field := RoundedLineEdit {
+            x: 10px; y: 10px;
+            width: parent.width - 52px; height: 28px;
+            text <=> root.search-text;
+            placeholder-text: KeyVaultStrings.search-placeholder;
+            edited => { root.search-edited(self.text); }
+        }
+
+        IconButton {
+            x: parent.width - 36px; y: 10px;
+            width: 26px; height: 28px;
+            border-radius: UiRadius.control;
+            normal-background: ControlStyle.surface;
+            icon: FontAwesomeIcons.rotate;
+            icon-size: 12px;
+            tooltip: KeyVaultStrings.refresh;
+            enabled: !root.loading;
+            clicked => { root.refresh(); }
+        }
+
+        SurfaceSeparator {
+            x: 10px; y: 44px;
+            width: parent.width - 20px; height: 1px;
+            outline-color: UiSurface.separator;
+        }
+
+        if root.loading: Text {
+            x: 16px; y: 46px;
+            width: parent.width - 32px; height: root.body-height;
+            text: KeyVaultStrings.loading-hosts;
+            color: #5f6b7a; font-size: 12px;
+            horizontal-alignment: center; vertical-alignment: center;
+            wrap: word-wrap;
+        }
+
+        if !root.loading && root.error != "": Text {
+            x: 18px; y: 46px;
+            width: parent.width - 36px; height: root.body-height;
+            text: root.error-text(root.error);
+            color: #b42318; font-size: 11px;
+            horizontal-alignment: center; vertical-alignment: center;
+            wrap: word-wrap;
+        }
+
+        if !root.loading && root.error == "" && root.hosts.length == 0: Text {
+            x: 16px; y: 46px;
+            width: parent.width - 32px; height: root.body-height;
+            text: root.has-any-hosts ? KeyVaultStrings.no-matching-hosts : KeyVaultStrings.no-hosts;
+            color: #5f6b7a; font-size: 12px;
+            horizontal-alignment: center; vertical-alignment: center;
+            wrap: word-wrap;
+        }
+
+        if !root.loading && root.error == "" && root.hosts.length > 0: host-scroll := ScrollView {
+            x: 6px; y: 48px;
+            width: parent.width - 12px; height: root.body-height;
+            horizontal-scrollbar-policy: always-off;
+            vertical-scrollbar-policy: as-needed;
+            content-width: self.visible-width;
+            content-height: root.list-content-height;
+            Rectangle {
+                width: max(0px, host-scroll.content-width - (root.list-content-height > root.body-height ? 14px : 0px));
+                height: root.list-content-height;
+                for host[index] in root.hosts: host-row := Rectangle {
+                    private property <bool> blocked: host.access == "never";
+                    private property <bool> auto-allow: host.access == "always";
+                    private property <string> badge-text: self.auto-allow ? KeyVaultStrings.access-always
+                        : self.blocked ? KeyVaultStrings.access-never : KeyVaultStrings.access-ask;
+                    y: index * root.row-height;
+                    width: parent.width;
+                    height: root.row-height;
+                    border-radius: UiRadius.control;
+                    opacity: self.blocked ? 0.6 : 1;
+                    background: !self.blocked && row-touch.pressed ? ControlStyle.pressed
+                        : !self.blocked && row-touch.has-hover ? ControlStyle.hover : transparent;
+                    accessible-role: button;
+                    accessible-enabled: !self.blocked;
+                    accessible-label: host.title + " · " + host.address + " · " + self.badge-text;
+                    accessible-action-default => { if !self.blocked { root.select-host(host); } }
+
+                    badge := Rectangle {
+                        x: parent.width - self.width - 8px;
+                        y: 13px;
+                        width: min(124px, badge-metrics.preferred-width + 16px);
+                        height: 20px;
+                        border-radius: 10px;
+                        background: host-row.auto-allow ? #e9f6ef : host-row.blocked ? #fef3f2 : #fff6e5;
+                        badge-metrics := Text {
+                            visible: false;
+                            text: host-row.badge-text;
+                            font-size: 10px;
+                            font-weight: 600;
+                            accessible-role: none;
+                        }
+                        Text {
+                            x: 8px;
+                            width: parent.width - 16px;
+                            height: parent.height;
+                            text: host-row.badge-text;
+                            font-size: 10px;
+                            font-weight: 600;
+                            color: host-row.auto-allow ? #18835a : host-row.blocked ? #b42318 : #9a5b13;
+                            overflow: elide;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                            accessible-role: none;
+                        }
+                    }
+
+                    Text {
+                        x: 10px; y: 5px;
+                        width: max(0px, badge.x - 18px); height: 18px;
+                        text: host.title;
+                        color: #1c2940; font-size: 12px; font-weight: 600;
+                        overflow: elide; vertical-alignment: center;
+                        accessible-role: none;
+                    }
+
+                    Text {
+                        x: 10px; y: 24px;
+                        width: max(0px, badge.x - 18px); height: 16px;
+                        text: host.subtitle != "" ? host.subtitle : host.address;
+                        color: #5f6b7a; font-size: 11px;
+                        overflow: elide; vertical-alignment: center;
+                        accessible-role: none;
+                    }
+
+                    if index + 1 < root.hosts.length: SurfaceSeparator {
+                        x: 10px; y: parent.height - 1px;
+                        width: parent.width - 20px; height: 1px;
+                        outline-color: UiSurface.separator;
+                    }
+
+                    row-touch := TouchArea {
+                        enabled: !host-row.blocked;
+                        mouse-cursor: host-row.blocked ? default : pointer;
+                        clicked => { root.select-host(host); }
+                    }
+                }
+            }
+        }
+    }
+}
 
 export component GalleryView inherits Rectangle {
     in property <bool> controlling: false;
@@ -186,8 +416,17 @@ export component GalleryView inherits Rectangle {
     callback action(string, string);
     callback swap-devices(string, string) -> bool;
     in property <bool> ip-direct-enabled;
+    in property <bool> keyvault-available: false;
+    in property <[KeyVaultHostItem]> keyvault-hosts;
+    in property <bool> keyvault-has-any-hosts: false;
+    in property <bool> keyvault-hosts-loading: false;
+    in property <string> keyvault-hosts-error;
+    in-out property <string> keyvault-search;
+    callback keyvault-refresh-hosts();
+    callback keyvault-search-changed(string);
     private property <bool> adding-ip;
     callback add-device(string, string, string, bool, bool) -> bool;
+    callback add-ip-keyvault(string, string, string, bool) -> bool;
     callback import-recent(string) -> bool;
     callback edit-alias(string, string);
     callback edit-groups(string, string, string);
@@ -920,43 +1159,148 @@ export component GalleryView inherits Rectangle {
         background: #00000042;
         TouchArea {}
         add-dialog := FlatSurface {
+            private property <bool> show-keyvault: root.adding-ip && root.keyvault-available;
+            private property <bool> picker-open: false;
+            private property <bool> use-keyvault-password: false;
+            private property <string> selected-entry-id;
+            private property <string> selected-address;
             x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
-            width: 400px; height: 306px;
+            width: 400px; height: self.show-keyvault ? 336px : 306px;
             background: white; border-radius: UiRadius.surface; outline-color: UiSurface.edge;
             // Measure both target labels so switching connection types preserves field alignment.
             private property <length> field-x: 18px + max(66px, id-label.preferred-width,
                 ip-label.preferred-width, password-label.preferred-width, group-label.preferred-width) + 12px;
             private property <length> field-width: self.width - self.field-x - 18px;
             function submit() {
-                if root.add-device(device-id.text, password.text, group.text, remember.checked, root.adding-ip) {
+                let accepted = self.show-keyvault && self.use-keyvault-password
+                    ? root.add-ip-keyvault(device-id.text, self.selected-entry-id, group.text, remember.checked)
+                    : root.add-device(device-id.text, password.text, group.text, remember.checked, root.adding-ip);
+                if accepted {
                     password.text = "";
                     root.adding = false;
                 }
             }
-            Text { x: 18px; y: 16px; height: 24px; text: GalleryStrings.texts[190]; font-size: 16px; }
+            add-title := Text {
+                x: 18px; y: 16px; height: 24px;
+                width: add-dialog.show-keyvault ? parent.width - add-kv-pick.width - 42px : parent.width - 36px;
+                text: GalleryStrings.texts[190]; font-size: 16px; overflow: elide; vertical-alignment: center;
+            }
+            add-kv-pick-metrics := Text {
+                visible: false; text: KeyVaultStrings.pick-host; font-size: 11px; accessible-role: none;
+            }
+            add-kv-pick := FlatSurface {
+                visible: add-dialog.show-keyvault;
+                x: parent.width - self.width - 18px; y: 15px;
+                width: min(176px, add-kv-pick-metrics.preferred-width + 34px);
+                height: 26px;
+                border-radius: UiRadius.control;
+                background: add-kv-touch.pressed ? ControlStyle.pressed
+                    : add-kv-touch.has-hover || add-dialog.picker-open ? ControlStyle.hover : #eef4ff;
+                outline-color: add-dialog.picker-open ? UiSurface.focus : #c6d7f7;
+                accessible-role: button;
+                accessible-label: KeyVaultStrings.pick-host;
+                accessible-action-default => { add-kv-touch.clicked(); }
+                Text {
+                    x: 8px; width: 14px; height: parent.height;
+                    text: FontAwesomeIcons.key; font-family: "Font Awesome 6 Free"; font-weight: 900;
+                    font-size: 11px; color: #3564e3; horizontal-alignment: center; vertical-alignment: center;
+                    accessible-role: none;
+                }
+                Text {
+                    x: 24px; width: parent.width - 32px; height: parent.height;
+                    text: KeyVaultStrings.pick-host; font-size: 11px; font-weight: 600; color: #1d4e9e;
+                    overflow: elide; vertical-alignment: center; accessible-role: none;
+                }
+                add-kv-touch := TouchArea {
+                    mouse-cursor: pointer;
+                    clicked => {
+                        add-dialog.picker-open = !add-dialog.picker-open;
+                        if add-dialog.picker-open {
+                            root.keyvault-search = "";
+                            root.keyvault-search-changed("");
+                            root.keyvault-refresh-hosts();
+                        }
+                    }
+                }
+            }
             id-label := Text { visible: !root.adding-ip; x: 18px; y: 56px; height: 30px; text: GalleryStrings.texts[191]; vertical-alignment: center; font-size: 12px; }
             ip-label := Text { visible: root.adding-ip; x: 18px; y: 56px; height: 30px; text: GalleryStrings.texts[234]; vertical-alignment: center; font-size: 12px; }
             device-id := RoundedLineEdit {
                 x: add-dialog.field-x; y: 56px; width: add-dialog.field-width; height: 30px;
                 placeholder-text: root.adding-ip ? "home.example.net:52888" : GalleryStrings.texts[192];
                 input-type: root.adding-ip ? InputType.text : InputType.number;
-                accepted => { password.focus(); }
+                edited => {
+                    if self.text != add-dialog.selected-address {
+                        add-dialog.selected-entry-id = "";
+                    }
+                }
+                accepted => {
+                    if add-dialog.show-keyvault && add-dialog.use-keyvault-password { group.focus(); }
+                    else { password.focus(); }
+                }
             }
             password-label := Text { x: 18px; y: 100px; height: 30px; text: GalleryStrings.texts[193]; vertical-alignment: center; font-size: 12px; }
             password := RoundedLineEdit {
+                visible: !(add-dialog.show-keyvault && add-dialog.use-keyvault-password);
                 x: add-dialog.field-x; y: 100px; width: add-dialog.field-width; height: 30px;
                 placeholder-text: GalleryStrings.texts[194];
                 input-type: InputType.password;
                 accepted => { group.focus(); }
             }
-            group-label := Text { x: 18px; y: 144px; height: 30px; text: GalleryStrings.texts[101]; vertical-alignment: center; font-size: 12px; }
+            if add-dialog.show-keyvault && add-dialog.use-keyvault-password: FlatSurface {
+                x: add-dialog.field-x; y: 100px; width: add-dialog.field-width; height: 30px;
+                background: #eef4ff; outline-color: #c6d7f7; border-radius: UiRadius.control;
+                Text {
+                    x: 10px; width: 14px; height: parent.height;
+                    text: FontAwesomeIcons.key; font-family: "Font Awesome 6 Free"; font-weight: 900;
+                    font-size: 11px; color: #3564e3; vertical-alignment: center; accessible-role: none;
+                }
+                Text {
+                    x: 28px; width: parent.width - 36px; height: parent.height;
+                    text: KeyVaultStrings.password-selected; font-size: 12px; color: #1d4e9e;
+                    overflow: elide; vertical-alignment: center;
+                }
+            }
+            if add-dialog.show-keyvault: Rectangle {
+                x: add-dialog.field-x; y: 134px; width: add-dialog.field-width; height: 22px;
+                private property <string> toggle-label: add-dialog.use-keyvault-password
+                    ? KeyVaultStrings.manual-password : KeyVaultStrings.get-password;
+                accessible-role: button;
+                accessible-label: self.toggle-label;
+                accessible-action-default => { kv-pw-touch.clicked(); }
+                if !add-dialog.use-keyvault-password: Text {
+                    x: 0px; width: 14px; height: parent.height;
+                    text: FontAwesomeIcons.key; font-family: "Font Awesome 6 Free"; font-weight: 900;
+                    font-size: 11px; color: kv-pw-touch.has-hover ? #254cc0 : #3564e3;
+                    vertical-alignment: center; accessible-role: none;
+                }
+                kv-pw-label := Text {
+                    x: add-dialog.use-keyvault-password ? 0px : 18px;
+                    width: parent.width - self.x; height: parent.height;
+                    text: parent.toggle-label;
+                    font-size: 12px; font-weight: 500;
+                    color: kv-pw-touch.has-hover ? #254cc0 : #3564e3;
+                    overflow: elide; vertical-alignment: center; accessible-role: none;
+                }
+                kv-pw-touch := TouchArea {
+                    width: min(parent.width, kv-pw-label.x + kv-pw-label.preferred-width + 6px);
+                    height: parent.height;
+                    mouse-cursor: pointer;
+                    clicked => {
+                        add-dialog.use-keyvault-password = !add-dialog.use-keyvault-password;
+                        if add-dialog.use-keyvault-password { password.text = ""; }
+                        else { password.focus(); }
+                    }
+                }
+            }
+            group-label := Text { x: 18px; y: add-dialog.show-keyvault ? 166px : 144px; height: 30px; text: GalleryStrings.texts[101]; vertical-alignment: center; font-size: 12px; }
             group := RoundedLineEdit {
-                x: add-dialog.field-x; y: 144px; width: add-dialog.field-width; height: 30px;
+                x: add-dialog.field-x; y: add-dialog.show-keyvault ? 166px : 144px; width: add-dialog.field-width; height: 30px;
                 placeholder-text: GalleryStrings.texts[195];
                 accepted => { add-dialog.submit(); }
             }
-            remember := ImGuiCheckBox { x: add-dialog.field-x; y: 188px; }
-            Text { x: remember.x + 27px; y: 188px; height: 21px; text: GalleryStrings.texts[196]; font-size: 12px; vertical-alignment: center;
+            remember := ImGuiCheckBox { x: add-dialog.field-x; y: add-dialog.show-keyvault ? 210px : 188px; }
+            Text { x: remember.x + 27px; y: add-dialog.show-keyvault ? 210px : 188px; height: 21px; text: GalleryStrings.texts[196]; font-size: 12px; vertical-alignment: center;
                 TouchArea { clicked => { remember.checked = !remember.checked; } }
             }
             Text { x: 18px; y: parent.height - 90px; width: 364px; height: 28px; text: root.notice; color: #8e4740; font-size: 11px; wrap: word-wrap; overflow: elide; }
@@ -964,8 +1308,32 @@ export component GalleryView inherits Rectangle {
             GalleryButton {
                 x: 218px; y: parent.height - 46px; width: 164px; height: 28px; primary: true;
                 text: GalleryStrings.texts[197];
-                enabled: device-id.text != "" && password.text != "";
+                enabled: device-id.text != "" && (password.text != "" || (add-dialog.show-keyvault && add-dialog.use-keyvault-password));
                 clicked => { add-dialog.submit(); }
+            }
+        }
+        if add-dialog.show-keyvault && add-dialog.picker-open: TouchArea {
+            clicked => { add-dialog.picker-open = false; }
+        }
+        if add-dialog.show-keyvault && add-dialog.picker-open: KeyVaultHostDropdown {
+            x: (parent.width - self.width) / 2;
+            y: clamp(add-dialog.y + 48px, 8px, max(8px, parent.height - self.height - 8px));
+            width: 364px;
+            hosts: root.keyvault-hosts;
+            has-any-hosts: root.keyvault-has-any-hosts;
+            loading: root.keyvault-hosts-loading;
+            error: root.keyvault-hosts-error;
+            search-text <=> root.keyvault-search;
+            search-edited(query) => { root.keyvault-search-changed(query); }
+            refresh => { root.keyvault-refresh-hosts(); }
+            dismiss => { add-dialog.picker-open = false; }
+            select-host(host) => {
+                device-id.text = host.address;
+                password.text = "";
+                add-dialog.selected-entry-id = host.entry-id;
+                add-dialog.selected-address = host.address;
+                add-dialog.use-keyvault-password = true;
+                add-dialog.picker-open = false;
             }
         }
     }

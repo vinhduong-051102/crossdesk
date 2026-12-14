@@ -236,6 +236,30 @@ function setup_targets()
         set_default(false)
         add_files("apps/desktop/tests/connection_status_protocol_test.cpp")
 
+    -- Unit tests for the KeyVault host list current-device filter. The filter
+    -- runs on injected address sets, so no KeyVault server is required.
+    target("keyvault_host_filter_test")
+        set_kind("binary")
+        set_default(false)
+        add_rules("crossdesk.build_identity")
+        add_packages("spdlog", "nlohmann_json", "cpp-httplib", "openssl3")
+        add_deps("minirtc", "private_file", "desktop_credentials")
+        add_files("apps/desktop/tests/keyvault_host_filter_test.cpp",
+                  "apps/desktop/src/log/rd_log.cpp",
+                  "apps/desktop/src/keyvault/keyvault_bridge.cpp",
+                  "apps/desktop/src/network/lan/lan_identity.cpp",
+                  "apps/desktop/src/network/lan/lan_password.cpp")
+        add_includedirs("apps/desktop/src", {public = true})
+        add_includedirs("apps/desktop/src/log")
+        add_includedirs("apps/desktop/src/common")
+        if is_os("windows") then
+            add_syslinks("ws2_32", "Advapi32", "iphlpapi")
+        elseif is_os("macosx") then
+            add_frameworks("SystemConfiguration", "CoreFoundation")
+        else
+            add_syslinks("dl")
+        end
+
     target("video_callback_lifetime_test")
         set_kind("binary")
         set_default(false)

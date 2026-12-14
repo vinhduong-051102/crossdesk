@@ -20,7 +20,9 @@
 #include <filesystem>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
+#include <vector>
 
 #include "keyvault/keyvault_bridge.h"
 
@@ -44,6 +46,8 @@ class HostPasswordSync {
   // Last error or state, for logs and diagnostics.
   std::string Status() const;
   std::string address() const;
+  // KeyVault entry id of this machine's crossdesk.host login, once found or published.
+  std::string self_entry_id() const;
 
   struct State;
 
@@ -54,16 +58,44 @@ class HostPasswordSync {
 struct FetchResult {
   SecretString password;
   std::string error;
+  Error::Kind error_kind = Error::Unavailable;
 };
 
-// Looks up the KeyVault login of `address` and reads its password on a
-// detached thread. KeyVault may ask the user, so this can take a minute.
+// Looks up the KeyVault login (directly by `entry_id` when non-empty, or by
+// `address` otherwise) and reads its password on a detached thread. KeyVault
+// may ask the user, so this can take up to a minute.
 class PasswordFetch {
  public:
   PasswordFetch(const Config& config, const std::filesystem::path& config_directory,
-                const std::string& address);
+                const std::string& address, const std::string& entry_id = {});
   // Non-blocking. Returns the result once, when it is ready.
   std::optional<FetchResult> Take();
+
+  struct State;
+
+ private:
+  std::shared_ptr<State> state_;
+};
+
+struct HostListResult {
+  std::vector<HostEntry> hosts;
+  std::string error;
+  Error::Kind error_kind = Error::Unavailable;
+};
+
+// Queries KeyVault for remote CrossDesk hosts on a detached thread and excludes
+// entries belonging to the current device.
+class HostListFetch {
+ public:
+  HostListFetch(const Config& config, const std::filesystem::path& config_directory,
+                std::string self_entry_id = {}, std::string listener_address = {},
+                std::vector<std::string> extra_local_addresses = {},
+                std::string local_device_name = {});
+  HostListFetch(const Config& config, const std::filesystem::path& config_directory,
+                std::set<std::string> local_addresses, std::string local_device_name,
+                std::string self_entry_id = {});
+  // Non-blocking. Returns the result once, when it is ready.
+  std::optional<HostListResult> Take();
 
   struct State;
 

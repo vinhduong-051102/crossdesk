@@ -1,4 +1,5 @@
 import { GalleryStrings } from "device_strings.slint";
+import { KeyVaultStrings } from "gallery_view.slint";
 
 export global LanStrings {
     // Short localized lines let the warning dialog add leading even though
@@ -60,6 +61,11 @@ export global LanStrings {
         if code == "ListenerChanged" { return GalleryStrings.texts[26]; }
         if code == "PeerPreparationFailed" { return GalleryStrings.texts[27]; }
         if code == "Cannot copy text" { return GalleryStrings.texts[28]; }
+        if code == "KeyVaultDenied" { return KeyVaultStrings.error-denied; }
+        if code == "KeyVaultNotFound" { return KeyVaultStrings.error-not-found; }
+        if code == "KeyVaultAmbiguous" { return KeyVaultStrings.error-ambiguous; }
+        if code == "KeyVaultUnauthorized" { return KeyVaultStrings.error-unauthorized; }
+        if code == "KeyVaultUnavailable" { return KeyVaultStrings.error-unavailable; }
         // Keep diagnostic details for unexpected system errors, with a localized explanation.
         return GalleryStrings.texts[29] + code;
     }

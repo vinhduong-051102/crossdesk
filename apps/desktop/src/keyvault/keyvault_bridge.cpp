@@ -46,6 +46,199 @@ bool HasString(const nlohmann::json& list, const std::string& wanted) {
   });
 }
 
+bool HasExplicitPort(std::string_view text) {
+  if (text.empty()) return false;
+  if (text.front() == '[') {
+    const auto close = text.find(']');
+    return close != std::string_view::npos && close + 1 < text.size() && text[close + 1] == ':';
+  }
+  const auto colon = text.find(':');
+  return colon != std::string_view::npos && text.find(':', colon + 1) == std::string_view::npos;
+}
+
+bool IsBareHostnameLabel(std::string_view label) {
+  if (label.empty() || label.size() > 63 || label.front() == '-' || label.back() == '-') return false;
+  bool has_alpha = false;
+  for (unsigned char c : label) {
+    if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) {
+      has_alpha = true;
+    } else if (!((c >= '0' && c <= '9') || c == '-')) {
+      return false;
+    }
+  }
+  return has_alpha;
+}
+
+struct NormalizedHostTarget {
+  std::string value;
+  bool dialable = false;
+};
+
+std::optional<NormalizedHostTarget> NormalizeHostTarget(const std::string& raw) {
+  const auto text = Trim(raw);
+  if (text.empty() || text.size() > lan::kMaxDialEndpointSize) return std::nullopt;
+  for (unsigned char c : text) {
+    if (c <= 0x20 || c == 0x7f || c == '/' || c == '?' || c == '#' || c == '@') return std::nullopt;
+  }
+
+  const bool explicit_port = HasExplicitPort(text);
+  try {
+    const auto endpoint = lan::ParseDialEndpoint(text, 52888);
+    if (endpoint.kind == lan::DialEndpoint::IpLiteral &&
+        (endpoint.host == "::" || endpoint.host == "0.0.0.0")) {
+      return std::nullopt;
+    }
+    return NormalizedHostTarget{
+        explicit_port ? lan::FormatEndpoint(endpoint.host, endpoint.port) : endpoint.host,
+        true};
+  } catch (const std::exception&) {
+  }
+
+  // Also accept a single-label RFC-1123 hostname (e.g. "my-pc" or "my-pc:52888")
+  // so bare hostnames stored in KeyVault can still be matched and self-filtered.
+  std::string_view host_part = text;
+  unsigned port = 52888;
+  if (explicit_port) {
+    const auto colon = host_part.find(':');
+    try {
+      port = lan::ParsePort(std::string(host_part.substr(colon + 1)));
+    } catch (const std::exception&) {
+      return std::nullopt;
+    }
+    host_part = host_part.substr(0, colon);
+  }
+  if (!host_part.empty() && host_part.back() == '.') host_part.remove_suffix(1);
+  if (!IsBareHostnameLabel(host_part)) return std::nullopt;
+  auto lowered = Lower(std::string(host_part));
+  if (explicit_port) lowered += ":" + std::to_string(port);
+  return NormalizedHostTarget{std::move(lowered), false};
+}
+
+std::string StripIpv6Zone(const std::string& ip) {
+  const auto percent = ip.find('%');
+  return percent == std::string::npos ? ip : ip.substr(0, percent);
+}
+
+std::optional<std::string> ExtractNormalizedIp(std::string_view raw) {
+  const auto text = Trim(std::string(raw));
+  if (text.empty()) return std::nullopt;
+  if (lan::IsIpAddress(text)) {
+    const auto normalized = lan::NormalizeAddress(text);
+    if (normalized == "::" || normalized == "0.0.0.0") return std::nullopt;
+    return normalized;
+  }
+  try {
+    const auto endpoint = lan::ParseDialEndpoint(text, 52888);
+    if (endpoint.kind == lan::DialEndpoint::IpLiteral &&
+        endpoint.host != "::" && endpoint.host != "0.0.0.0") {
+      return endpoint.host;
+    }
+  } catch (const std::exception&) {
+  }
+  return std::nullopt;
+}
+
+std::string ExtractHostnameOnly(std::string_view raw) {
+  auto text = Trim(std::string(raw));
+  if (text.empty() || text.front() == '[') return {};
+  if (ExtractNormalizedIp(text).has_value()) return {};
+  if (HasExplicitPort(text)) {
+    const auto colon = text.find(':');
+    text.resize(colon);
+  }
+  while (!text.empty() && text.back() == '.') text.pop_back();
+  return Lower(std::move(text));
+}
+
+bool MatchesLocalHostname(std::string_view candidate_host, std::string_view local_device_name) {
+  auto local_full = Lower(Trim(std::string(local_device_name)));
+  while (!local_full.empty() && local_full.back() == '.') local_full.pop_back();
+  if (local_full.empty()) return false;
+
+  const auto dot = local_full.find('.');
+  const std::string_view local_short =
+      dot == std::string::npos ? std::string_view(local_full)
+                               : std::string_view(local_full).substr(0, dot);
+
+  const auto host = ExtractHostnameOnly(candidate_host);
+  if (host.empty()) return false;
+  if (host == local_full || host == local_short) return true;
+  if (host.size() > local_full.size() &&
+      std::string_view(host).substr(0, local_full.size()) == local_full &&
+      host[local_full.size()] == '.') {
+    return true;
+  }
+  if (!local_short.empty() && host.size() > local_short.size() &&
+      std::string_view(host).substr(0, local_short.size()) == local_short &&
+      host[local_short.size()] == '.') {
+    return true;
+  }
+  return false;
+}
+
+std::set<std::string> BuildNormalizedIpSet(const std::set<std::string>& raw_addresses) {
+  std::set<std::string> normalized;
+  for (const auto& address : raw_addresses) {
+    if (auto ip = ExtractNormalizedIp(address)) {
+      normalized.insert(*ip);
+      normalized.insert(StripIpv6Zone(*ip));
+    }
+  }
+  return normalized;
+}
+
+bool IsCurrentDeviceHostWithNormalizedIps(const HostEntry& entry,
+                                          const std::set<std::string>& normalized_local_ips,
+                                          std::string_view local_device_name,
+                                          std::string_view self_id_trimmed) {
+  if (!self_id_trimmed.empty() && Trim(entry.id) == self_id_trimmed) return true;
+  for (const auto& host : entry.hosts) {
+    if (auto ip = ExtractNormalizedIp(host)) {
+      if (normalized_local_ips.count(*ip) != 0 ||
+          normalized_local_ips.count(StripIpv6Zone(*ip)) != 0) {
+        return true;
+      }
+    } else if (MatchesLocalHostname(host, local_device_name)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+std::optional<HostEntry> ParseHostEntry(const nlohmann::json& item) {
+  if (!item.is_object()) return std::nullopt;
+  if (!HasString(item.value("apps", nlohmann::json::array()), kHostTag)) return std::nullopt;
+  const auto id = Trim(item.value("id", std::string{}));
+  if (id.empty()) return std::nullopt;
+
+  const auto& raw_hosts = item.value("hosts", nlohmann::json::array());
+  if (!raw_hosts.is_array()) return std::nullopt;
+  std::vector<NormalizedHostTarget> targets;
+  std::set<std::string> seen;
+  for (const auto& host_item : raw_hosts) {
+    if (!host_item.is_string()) continue;
+    auto parsed = NormalizeHostTarget(host_item.get<std::string>());
+    if (!parsed) continue;
+    if (seen.insert(parsed->value).second) targets.push_back(std::move(*parsed));
+  }
+  if (targets.empty()) return std::nullopt;
+
+  // Keep original relative order while preferring directly dialable endpoints
+  // (IP literals and dotted DNS names) over bare single-label hostnames.
+  std::stable_partition(targets.begin(), targets.end(),
+                        [](const NormalizedHostTarget& t) { return t.dialable; });
+  std::vector<std::string> hosts;
+  hosts.reserve(targets.size());
+  for (auto& t : targets) hosts.push_back(std::move(t.value));
+
+  auto access = Lower(Trim(item.value("agent_access", std::string("ask"))));
+  if (access.empty()) access = "ask";
+
+  return HostEntry{id, item.value("title", std::string{}),
+                   item.value("username", std::string{}),
+                   std::move(hosts), std::move(access)};
+}
+
 // Reads <config>/keyvault.token once, moves it into the credential store and
 // removes the file. Returns the stored token.
 SecretString LoadToken(const std::filesystem::path& directory) {
@@ -265,6 +458,18 @@ nlohmann::json Client::CallTool(const std::string& name, const nlohmann::json& a
   }
 }
 
+std::vector<HostEntry> Client::ListHosts() {
+  const auto result = CallTool("logins_search", {{"query", kHostTag}, {"agent", kAgentName}});
+  std::vector<HostEntry> hosts;
+  for (const auto& item : result.value("logins", nlohmann::json::array())) {
+    auto entry = ParseHostEntry(item);
+    if (!entry) continue;
+    if (!HasString(item.value("apps", nlohmann::json::array()), kHostTag)) continue;
+    hosts.push_back(std::move(*entry));
+  }
+  return hosts;
+}
+
 HostEntry Client::FindHost(const std::string& address) {
   const auto wanted = lan::NormalizeAddress(address);
   const auto result = CallTool("logins_search", {{"query", wanted}, {"agent", kAgentName}});
@@ -273,8 +478,17 @@ HostEntry Client::FindHost(const std::string& address) {
     if (!item.is_object()) continue;
     if (!HasString(item.value("apps", nlohmann::json::array()), kHostTag)) continue;
     if (!HasString(item.value("hosts", nlohmann::json::array()), wanted)) continue;
-    found.push_back({item.value("id", std::string{}), item.value("title", std::string{}),
-                     item.value("username", std::string{})});
+    if (auto parsed = ParseHostEntry(item); parsed) {
+      found.push_back(std::move(*parsed));
+    } else {
+      std::vector<std::string> hosts;
+      for (const auto& host_item : item.value("hosts", nlohmann::json::array()))
+        if (host_item.is_string()) hosts.push_back(host_item.get<std::string>());
+      auto access = Lower(Trim(item.value("agent_access", std::string("ask"))));
+      if (access.empty()) access = "ask";
+      found.push_back({item.value("id", std::string{}), item.value("title", std::string{}),
+                       item.value("username", std::string{}), std::move(hosts), std::move(access)});
+    }
   }
   if (found.empty()) throw Error(Error::NotFound, "KeyVault has no CrossDesk login for " + wanted);
   if (found.size() > 1)
@@ -308,6 +522,38 @@ std::string Client::StoreHostPassword(const std::string& address, const std::str
   const auto result = CallTool("login_upsert", args);
   if (args.contains("password")) Cleanse(args["password"].get_ref<std::string&>());
   return result.value("id", std::string{});
+}
+
+std::set<std::string> CollectLocalAddresses(const std::string& configured_host_address,
+                                            const std::string& listener_address,
+                                            const std::vector<std::string>& extra_addresses) {
+  std::set<std::string> raw;
+  for (const auto& item : lan::LocalIpInterfaces(false)) raw.insert(item.address);
+  if (!configured_host_address.empty()) raw.insert(configured_host_address);
+  if (!listener_address.empty()) raw.insert(listener_address);
+  for (const auto& address : extra_addresses) raw.insert(address);
+  return BuildNormalizedIpSet(raw);
+}
+
+bool IsCurrentDeviceHost(const HostEntry& entry, const std::set<std::string>& local_addresses,
+                         std::string_view local_device_name, std::string_view self_entry_id) {
+  const auto normalized = BuildNormalizedIpSet(local_addresses);
+  return IsCurrentDeviceHostWithNormalizedIps(entry, normalized, local_device_name,
+                                              Trim(std::string(self_entry_id)));
+}
+
+std::vector<HostEntry> FilterCurrentDeviceHosts(
+    const std::vector<HostEntry>& entries, const std::set<std::string>& local_addresses,
+    std::string_view local_device_name, std::string_view self_entry_id) {
+  const auto normalized = BuildNormalizedIpSet(local_addresses);
+  const auto self_id = Trim(std::string(self_entry_id));
+  std::vector<HostEntry> result;
+  result.reserve(entries.size());
+  for (const auto& entry : entries) {
+    if (!IsCurrentDeviceHostWithNormalizedIps(entry, normalized, local_device_name, self_id))
+      result.push_back(entry);
+  }
+  return result;
 }
 
 bool IsTailscaleAddress(const std::string& address) {

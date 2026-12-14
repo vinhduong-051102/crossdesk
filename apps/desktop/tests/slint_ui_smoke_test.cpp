@@ -859,6 +859,216 @@ bool VerifyRemoteIdEditing() {
   return std::string(window->get_remote_id_input()) == "5";
 }
 
+// KeyVault picker coverage: the shared host model, the localized picker
+// strings, the "Get from KeyVault" connect flow, and the waiting-for-approval
+// state. The dropdown itself is exercised through these properties and
+// callbacks; it is not instantiated directly here.
+bool VerifyKeyVaultUi() {
+  auto window = crossdesk::ui::MainWindow::create();
+
+  // Every picker string must start non-empty and round-trip, so a missing
+  // localization entry fails here instead of rendering nothing at runtime.
+  auto& strings = window->global<crossdesk::ui::KeyVaultStrings>();
+  const auto check_string = [&strings](auto get, auto set, const char* name) {
+    const std::string original(get());
+    const std::string probe(std::string(name) + "-probe");
+    bool ok = !original.empty();
+    set(probe);
+    ok = ok && std::string(get()) == probe;
+    set(original);
+    ok = ok && std::string(get()) == original;
+    if (!ok) {
+      std::cerr << "KeyVault string '" << name << "' failed its round-trip\n";
+    }
+    return ok;
+  };
+  bool strings_ok =
+      check_string([&] { return std::string(strings.get_pick_host()); },
+                   [&](const std::string& value) { strings.set_pick_host(value); },
+                   "pick-host") &&
+      check_string([&] { return std::string(strings.get_search_placeholder()); },
+                   [&](const std::string& value) { strings.set_search_placeholder(value); },
+                   "search-placeholder") &&
+      check_string([&] { return std::string(strings.get_refresh()); },
+                   [&](const std::string& value) { strings.set_refresh(value); },
+                   "refresh") &&
+      check_string([&] { return std::string(strings.get_loading_hosts()); },
+                   [&](const std::string& value) { strings.set_loading_hosts(value); },
+                   "loading-hosts") &&
+      check_string([&] { return std::string(strings.get_no_hosts()); },
+                   [&](const std::string& value) { strings.set_no_hosts(value); },
+                   "no-hosts") &&
+      check_string([&] { return std::string(strings.get_no_matching_hosts()); },
+                   [&](const std::string& value) { strings.set_no_matching_hosts(value); },
+                   "no-matching-hosts") &&
+      check_string([&] { return std::string(strings.get_access_always()); },
+                   [&](const std::string& value) { strings.set_access_always(value); },
+                   "access-always") &&
+      check_string([&] { return std::string(strings.get_access_ask()); },
+                   [&](const std::string& value) { strings.set_access_ask(value); },
+                   "access-ask") &&
+      check_string([&] { return std::string(strings.get_access_never()); },
+                   [&](const std::string& value) { strings.set_access_never(value); },
+                   "access-never") &&
+      check_string([&] { return std::string(strings.get_get_password()); },
+                   [&](const std::string& value) { strings.set_get_password(value); },
+                   "get-password") &&
+      check_string([&] { return std::string(strings.get_waiting_approval()); },
+                   [&](const std::string& value) { strings.set_waiting_approval(value); },
+                   "waiting-approval") &&
+      check_string([&] { return std::string(strings.get_password_selected()); },
+                   [&](const std::string& value) { strings.set_password_selected(value); },
+                   "password-selected") &&
+      check_string([&] { return std::string(strings.get_manual_password()); },
+                   [&](const std::string& value) { strings.set_manual_password(value); },
+                   "manual-password") &&
+      check_string([&] { return std::string(strings.get_error_denied()); },
+                   [&](const std::string& value) { strings.set_error_denied(value); },
+                   "error-denied") &&
+      check_string([&] { return std::string(strings.get_error_not_found()); },
+                   [&](const std::string& value) { strings.set_error_not_found(value); },
+                   "error-not-found") &&
+      check_string([&] { return std::string(strings.get_error_ambiguous()); },
+                   [&](const std::string& value) { strings.set_error_ambiguous(value); },
+                   "error-ambiguous") &&
+      check_string([&] { return std::string(strings.get_error_unauthorized()); },
+                   [&](const std::string& value) { strings.set_error_unauthorized(value); },
+                   "error-unauthorized") &&
+      check_string([&] { return std::string(strings.get_error_unavailable()); },
+                   [&](const std::string& value) { strings.set_error_unavailable(value); },
+                   "error-unavailable");
+  if (!strings_ok) return false;
+
+  // The shared host model must reach the window with intact fields, and the
+  // picker state properties must round-trip between the runtime and the UI.
+  std::vector<crossdesk::ui::KeyVaultHostItem> hosts(2);
+  hosts[0].entry_id = "entry-a";
+  hosts[0].title = "Workstation";
+  hosts[0].address = "192.168.1.20";
+  hosts[0].subtitle = "alice";
+  hosts[0].access = "always";
+  hosts[1].entry_id = "entry-b";
+  hosts[1].title = "Laptop";
+  hosts[1].address = "10.0.0.7";
+  hosts[1].subtitle = "";
+  hosts[1].access = "ask";
+  window->set_keyvault_hosts(
+      std::make_shared<slint::VectorModel<crossdesk::ui::KeyVaultHostItem>>(std::move(hosts)));
+  window->set_keyvault_available(true);
+  window->set_keyvault_has_any_hosts(true);
+  window->set_keyvault_hosts_loading(false);
+  window->set_keyvault_hosts_error("");
+  window->set_keyvault_search("work");
+  window->set_keyvault_entry_id("entry-a");
+  window->set_keyvault_approval_pending(true);
+  if (!window->get_keyvault_hosts() || window->get_keyvault_hosts()->row_count() != 2) {
+    std::cerr << "The KeyVault host model must reach the window\n";
+    return false;
+  }
+  const auto row = window->get_keyvault_hosts()->row_data(0);
+  if (std::string(row.entry_id) != "entry-a" || std::string(row.title) != "Workstation" ||
+      std::string(row.address) != "192.168.1.20" || std::string(row.subtitle) != "alice" ||
+      std::string(row.access) != "always") {
+    std::cerr << "KeyVaultHostItem fields must survive the model sync\n";
+    return false;
+  }
+  if (std::string(window->get_keyvault_search()) != "work" ||
+      std::string(window->get_keyvault_entry_id()) != "entry-a" ||
+      !window->get_keyvault_available() || !window->get_keyvault_has_any_hosts() ||
+      window->get_keyvault_hosts_loading() ||
+      !window->get_keyvault_hosts_error().empty() ||
+      !window->get_keyvault_approval_pending()) {
+    std::cerr << "KeyVault picker state properties must round-trip\n";
+    return false;
+  }
+
+  // The picker callbacks must reach the application layer.
+  int refreshes = 0;
+  std::string last_query;
+  bool added = false;
+  window->on_keyvault_refresh_hosts([&] { ++refreshes; });
+  window->on_keyvault_search_changed([&](slint::SharedString query) {
+    last_query = std::string(query);
+  });
+  window->on_gallery_add_ip_keyvault(
+      [&](slint::SharedString endpoint, slint::SharedString entry_id,
+          slint::SharedString group, bool remember) {
+        added = std::string(endpoint) == "192.168.1.20" &&
+                std::string(entry_id) == "entry-a" &&
+                std::string(group) == "Lab" && remember;
+        return added;
+      });
+  window->invoke_keyvault_refresh_hosts();
+  window->invoke_keyvault_search_changed("work pc");
+  if (refreshes != 1 || last_query != "work pc") {
+    std::cerr << "KeyVault picker callbacks must reach the application\n";
+    return false;
+  }
+  if (!window->invoke_gallery_add_ip_keyvault("192.168.1.20", "entry-a", "Lab", true) ||
+      !added) {
+    std::cerr << "DeskHub must add a KeyVault device by entry id\n";
+    return false;
+  }
+
+  // The LAN prompt auto-submits when a KeyVault entry was picked: the password
+  // arrives from KeyVault on connect, never typed into the dialog.
+  auto lan = crossdesk::ui::MainWindow::create();
+  int connects = 0;
+  std::string connect_endpoint, connect_password;
+  lan->on_lan_prepare_connect([&](slint::SharedString endpoint, bool) {
+    lan->set_lan_remote_address(std::string(endpoint));
+    return std::string();
+  });
+  lan->on_lan_connect([&](slint::SharedString endpoint, slint::SharedString,
+                          slint::SharedString password, bool) {
+    ++connects;
+    connect_endpoint = std::string(endpoint);
+    connect_password = std::string(password);
+  });
+  lan->set_keyvault_available(true);
+  lan->invoke_request_lan_connection("192.168.1.20", "", false, "entry-a");
+  if (!lan->get_lan_open() || std::string(lan->get_keyvault_entry_id()) != "entry-a") {
+    std::cerr << "Picking a KeyVault host must open the LAN prompt with its entry\n";
+    return false;
+  }
+  if (connects != 1 || connect_endpoint != "192.168.1.20" || !connect_password.empty()) {
+    std::cerr << "A KeyVault entry must auto-submit with an empty password\n";
+    return false;
+  }
+  // Without an entry the prompt waits for the user instead of auto-submitting.
+  lan->set_lan_open(false);
+  lan->set_keyvault_entry_id("");
+  lan->invoke_request_lan_connection("192.168.1.21", "", false, "");
+  if (!lan->get_lan_open() || connects != 1) {
+    std::cerr << "A manual LAN connect must not auto-submit a KeyVault fetch\n";
+    return false;
+  }
+  // The waiting-for-approval state is shown while the KeyVault Client answers.
+  lan->set_keyvault_approval_pending(true);
+  lan->set_lan_connecting(true);
+  if (!lan->get_keyvault_approval_pending() || !lan->get_lan_connecting()) {
+    std::cerr << "The approval-pending state must reach the LAN prompt\n";
+    return false;
+  }
+
+  // The picker strings must be localized: Vietnamese (last catalog language)
+  // must replace the English defaults instead of leaving them in place.
+  auto localized = crossdesk::ui::MainWindow::create();
+  const int language =
+      crossdesk::ui_localization::ApplyMainWindowStrings(localized, 12);
+  auto& vi = localized->global<crossdesk::ui::KeyVaultStrings>();
+  if (language != 12 ||
+      std::string(vi.get_pick_host()) == std::string(strings.get_pick_host()) ||
+      std::string(vi.get_pick_host()).empty() ||
+      std::string(vi.get_get_password()).empty() ||
+      std::string(vi.get_waiting_approval()).empty() ||
+      std::string(vi.get_error_unavailable()).empty()) {
+    std::cerr << "KeyVault strings must be localized, not left in English\n";
+    return false;
+  }
+  return true;
+}
+
 } // namespace
 
 int main() {
@@ -874,6 +1084,10 @@ int main() {
   if (!VerifyWorkbenchActions()) {
     std::cerr << "Workbench controls must retain their pointer and keyboard actions\n";
     return 10;
+  }
+  if (!VerifyKeyVaultUi()) {
+    std::cerr << "KeyVault picker controls must expose their states and callbacks\n";
+    return 13;
   }
   auto window = crossdesk::ui::MainWindow::create();
   auto stream = crossdesk::ui::StreamWindow::create();

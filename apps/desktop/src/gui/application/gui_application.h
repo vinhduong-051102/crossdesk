@@ -107,7 +107,11 @@ private:
   void GalleryAction(const std::string& action, const std::string& value,
                      bool gallery_window = true);
   bool AddGalleryDevice(const std::string& id, const std::string& password,
-                        const std::string& group, bool remember_password, bool direct = false);
+                        const std::string& group, bool remember_password, bool direct = false,
+                        const std::string& keyvault_entry_id = "");
+  // Pushes the (filtered, local-device-excluded) KeyVault host list plus the
+  // picker state to both windows. Runs on every GUI tick.
+  void SyncKeyVaultHostModels();
   bool ImportGalleryRecent(const std::string& group);
   void DeviceGroupAction(const std::string& action, const std::string& value,
                          bool gallery_window);

@@ -13,7 +13,7 @@ import { GalleryStrings } from "device_strings.slint";
 import { DeviceCardStyle } from "device_card_actions.slint";
 import { GalleryMenuButton, GalleryMenuItem } from "gallery_menu_button.slint";
 import { DeviceGroupDialog, DeviceGroupOption } from "device_group_dialog.slint";
-import { GalleryView, GalleryTile, GalleryRecentDevice, GalleryActionDevice } from "gallery_view.slint";
+import { GalleryView, GalleryTile, GalleryRecentDevice, GalleryActionDevice, KeyVaultHostDropdown, KeyVaultHostItem, KeyVaultStrings } from "gallery_view.slint";
 import { GalleryNetworkDialog, GalleryNetworkDevice } from "gallery_network_dialog.slint";
 import { SettingsDialog, SettingsButton, SettingsSelect, SettingsGroup, SettingsRow, SettingsToggleRow, SettingsHintArea, SettingsHintToggleRow } from "settings_controls.slint";
 import { GallerySettings } from "gallery_settings.slint";
@@ -729,11 +729,13 @@ export component MainWindow inherits Window {
     function submit-connection() {
         if root.connection-pending || root.lan-connecting { return; }
         if root.lan-mode {
-            root.request-lan-connection(root.remote-id-input, "", false);
+            // Keep a host picked from KeyVault so the connect can fetch by entry.
+            root.request-lan-connection(root.remote-id-input, "", false, root.keyvault-entry-id);
         } else { root.connect-requested(root.remote-id-input); }
     }
-    public function request-lan-connection(address: string, password: string, remember: bool) {
+    public function request-lan-connection(address: string, password: string, remember: bool, entry_id: string = "") {
         if !root.ip-direct-enabled || root.connection-pending || root.lan-connecting || root.lan-open { return; }
+        root.keyvault-entry-id = entry_id;
         root.lan-access-password = password;
         root.lan-remember-password = remember;
         let error = root.lan-prepare-connect(address, password == "");
@@ -742,7 +744,8 @@ export component MainWindow inherits Window {
             : LanStrings.error-message(error);
         if error == "" {
             root.lan-open = true;
-            if root.lan-access-password != "" && root.lan-retry-after == 0 {
+            // A KeyVault entry also auto-submits: the password arrives on connect.
+            if (root.lan-access-password != "" || root.keyvault-entry-id != "") && root.lan-retry-after == 0 {
                 root.submit-connection-password();
             }
         } else {
@@ -803,6 +806,18 @@ export component MainWindow inherits Window {
     in-out property <bool> lan-connecting;
     // KeyVault Client can supply the password: allow connecting with an empty one.
     in property <bool> keyvault-available;
+    // Shared KeyVault device-picker state for the remote card and the add dialog.
+    in property <[KeyVaultHostItem]> keyvault-hosts;
+    in property <bool> keyvault-has-any-hosts;
+    in property <bool> keyvault-hosts-loading;
+    in property <string> keyvault-hosts-error;
+    in-out property <string> keyvault-search;
+    // KeyVault entry selected on the remote card; empty falls back to an address lookup.
+    in-out property <string> keyvault-entry-id: "";
+    in property <bool> keyvault-approval-pending;
+    callback keyvault-refresh-hosts();
+    callback keyvault-search-changed(string);
+    callback gallery-add-ip-keyvault(string, string, string, bool) -> bool;
     in-out property <int> lan-retry-after;
     in-out property <string> lan-access-password;
     in-out property <bool> lan-remember-password;
@@ -818,7 +833,7 @@ export component MainWindow inherits Window {
     private property <bool> prompt-validating: root.lan-open ? root.lan-connecting : root.connection-validating;
     private property <bool> prompt-pending: root.lan-open ? root.lan-connecting : root.connection-pending;
     private property <string> prompt-status-text: !root.lan-open ? root.connection-status-text
-        : root.lan-connecting ? GalleryStrings.texts[56]
+        : root.lan-connecting ? (root.keyvault-approval-pending ? KeyVaultStrings.waiting-approval : GalleryStrings.texts[56])
         : root.lan-retry-after > 0 ? GalleryStrings.retry-after(root.lan-retry-after)
         : root.lan-message == "DirectPortUnreachable" ? GalleryStrings.texts[228] + " " + root.lan-remote-port
         : root.lan-key-change != "" ? GalleryStrings.texts[222] + "\n" + root.lan-key-change
@@ -1922,7 +1937,9 @@ export component MainWindow inherits Window {
             }
             WorkbenchCard {
                 x: local-card.width + 16px; y: 0px; width: local-card.width; height: parent.height;
-                Text { x: 16px; y: 14px; width: parent.width - 32px; height: 24px; overflow: elide; text: UiStrings.remote-desktop; font-size: 16px; font-weight: 600; color: WorkbenchStyle.text; }
+                // KeyVault picker lives only in LAN (IP) mode where a fetch can supply the password.
+                private property <bool> kv-picker-visible: root.lan-mode && root.keyvault-available;
+                Text { x: 16px; y: 14px; width: parent.kv-picker-visible ? parent.width - 232px : parent.width - 32px; height: 24px; overflow: elide; text: UiStrings.remote-desktop; font-size: 16px; font-weight: 600; color: WorkbenchStyle.text; }
                 Text { x: 16px; y: 38px; width: parent.width - 32px; height: 29px; wrap: word-wrap; text: root.lan-mode ? GalleryStrings.texts[235] : GalleryStrings.texts[84]; font-size: 11px; color: WorkbenchStyle.muted-text; overflow: elide; }
                 Text { x: 16px; y: 68px; height: 18px; text: root.lan-mode ? GalleryStrings.texts[234] : UiStrings.remote-id; font-size: 12px; color: WorkbenchStyle.muted-text; }
                 FlatSurface {
@@ -1947,6 +1964,8 @@ export component MainWindow inherits Window {
                         selection-foreground-color: white; selection-background-color: WorkbenchStyle.accent;
                         edited => {
                             root.connection-input-error = "";
+                            // A hand-edited address no longer matches the picked KeyVault entry.
+                            root.keyvault-entry-id = "";
                             // Enforce the digit limit before the next frame can
                             // render the text from typing, paste, or replacement.
                             let formatted = root.lan-mode ? self.text : root.format-remote-id(self.text);
@@ -1970,6 +1989,67 @@ export component MainWindow inherits Window {
                     text: root.connection-pending || root.lan-connecting ? GalleryStrings.texts[56] : UiStrings.connect;
                     enabled: !root.connection-pending && !root.lan-connecting;
                     clicked => { root.submit-connection(); }
+                }
+                if self.kv-picker-visible: FlatSurface {
+                    x: parent.width - self.width - 12px; y: 12px;
+                    width: kv-pick-label.preferred-width + 46px; height: 28px;
+                    background: kv-pick.pressed ? ControlStyle.pressed : kv-pick.has-hover ? ControlStyle.hover : ControlStyle.surface;
+                    border-radius: UiRadius.control;
+                    outline-color: UiSurface.edge; outline-width: 1px;
+                    Text {
+                        x: 30px; width: parent.width - 40px; height: parent.height;
+                        text: KeyVaultStrings.pick-host;
+                        font-size: 11px; font-weight: 600; color: WorkbenchStyle.text;
+                        vertical-alignment: center; overflow: elide; accessible-role: none;
+                    }
+                    Text {
+                        x: 12px; width: 14px; height: parent.height;
+                        text: FontAwesomeIcons.key; font-family: "Font Awesome 6 Free"; font-weight: 900; font-size: 11px;
+                        color: WorkbenchStyle.muted-text; vertical-alignment: center; accessible-role: none;
+                    }
+                    kv-pick := TouchArea {
+                        mouse-cursor: pointer;
+                        clicked => {
+                            if kv-picker-popup.is-open { kv-picker-popup.close(); }
+                            else {
+                                root.keyvault-search = "";
+                                root.keyvault-search-changed("");
+                                root.keyvault-refresh-hosts();
+                                kv-picker-popup.show();
+                            }
+                        }
+                    }
+                    // Measure the label so the button hugs its text in every language.
+                    kv-pick-label := Text {
+                        visible: false;
+                        text: KeyVaultStrings.pick-host;
+                        font-size: 11px; font-weight: 600;
+                        accessible-role: none;
+                    }
+                }
+                kv-picker-popup := PopupWindow {
+                    x: parent.width - 332px; y: 44px;
+                    width: 320px;
+                    height: kv-picker-list.preferred-panel-height;
+                    close-policy: close-on-click-outside;
+                    kv-picker-list := KeyVaultHostDropdown {
+                        width: parent.width;
+                        height: parent.height;
+                        hosts: root.keyvault-hosts;
+                        has-any-hosts: root.keyvault-has-any-hosts;
+                        loading: root.keyvault-hosts-loading;
+                        error: root.keyvault-hosts-error;
+                        search-text <=> root.keyvault-search;
+                        search-edited(query) => { root.keyvault-search-changed(query); }
+                        refresh => { root.keyvault-refresh-hosts(); }
+                        select-host(host) => {
+                            root.remote-id-input = host.address;
+                            root.keyvault-entry-id = host.entry-id;
+                            root.connection-input-error = "";
+                            kv-picker-popup.close();
+                        }
+                        dismiss => { kv-picker-popup.close(); }
+                    }
                 }
             }
         }
@@ -2365,6 +2445,17 @@ export component MainWindow inherits Window {
             add-device(target, password, group, remember, direct) => {
                 direct ? root.gallery-add-ip(target, password, group, remember)
                        : root.gallery-add-device(target, password, group, remember)
+            }
+            keyvault-available: root.keyvault-available;
+            keyvault-hosts: root.keyvault-hosts;
+            keyvault-has-any-hosts: root.keyvault-has-any-hosts;
+            keyvault-hosts-loading: root.keyvault-hosts-loading;
+            keyvault-hosts-error: root.keyvault-hosts-error;
+            keyvault-search <=> root.keyvault-search;
+            keyvault-refresh-hosts => { root.keyvault-refresh-hosts(); }
+            keyvault-search-changed(query) => { root.keyvault-search-changed(query); }
+            add-ip-keyvault(device-id, entry-id, group, remember) => {
+                root.gallery-add-ip-keyvault(device-id, entry-id, group, remember)
             }
             import-recent(group) => { root.gallery-import-recent(group) }
             edit-alias(id, name) => {
@@ -3288,9 +3379,14 @@ export component MainWindow inherits Window {
             x: (parent.width - self.width) / 2;
             y: (parent.height - self.height) / 2;
             width: min(parent.width - 32px, max(340px, prompt-actions.preferred-width + 48px));
+            // KeyVault hint sits between the password box and the remember row.
+            private property <bool> kv-hint-visible: root.lan-open && root.keyvault-available
+                && root.prompt-password-required && !root.prompt-validating
+                && root.lan-access-password == "" && !root.entering-invite;
             height: (root.prompt-password-required && !root.prompt-validating ? 236px : 168px)
                 + max(0px, connection-prompt-text.preferred-height - 46px)
-                + max(0px, invite-notice.height - 30px);
+                + max(0px, invite-notice.height - 30px)
+                + (self.kv-hint-visible ? 20px : 0px);
             connection-prompt-text := Text {
                 x: 24px; y: 24px; width: parent.width - 48px; height: max(46px, self.preferred-height);
                 text: root.gallery-mode && root.lan-open
@@ -3312,6 +3408,13 @@ export component MainWindow inherits Window {
                 text <=> root.lan-access-password;
                 accepted => { root.submit-connection-password(); }
             }
+            if self.kv-hint-visible: Text {
+                x: 20px; y: connection-prompt-text.y + connection-prompt-text.height + 56px;
+                width: parent.width - 40px; height: 16px;
+                text: KeyVaultStrings.password-selected;
+                font-size: 11px; color: WorkbenchStyle.muted-text;
+                horizontal-alignment: center; vertical-alignment: center; overflow: elide;
+            }
             invite-notice := Text {
                 visible: root.prompt-password-required && !root.prompt-validating && root.entering-invite;
                 x: 20px; y: connection-prompt-text.y + connection-prompt-text.height + 62px;
@@ -3319,7 +3422,8 @@ export component MainWindow inherits Window {
                 font-size: 12px; color: WorkbenchStyle.muted-text; horizontal-alignment: center; vertical-alignment: center;
             }
             if root.prompt-password-required && !root.prompt-validating && !root.entering-invite: Rectangle {
-                x: (parent.width - self.width) / 2; y: connection-prompt-text.y + connection-prompt-text.height + 64px;
+                x: (parent.width - self.width) / 2;
+                y: connection-prompt-text.y + connection-prompt-text.height + 64px + (self.parent.kv-hint-visible ? 20px : 0px);
                 width: remember-label.preferred-width + 29px; height: 21px;
                 if root.lan-open: ImGuiCheckBox { x: 0px; y: 0px; checked <=> root.lan-remember-password; }
                 if !root.lan-open: ImGuiCheckBox { x: 0px; y: 0px; checked <=> root.connection-remember-password; }
@@ -3348,6 +3452,10 @@ export component MainWindow inherits Window {
                 private property <length> trust-space: self.available-width - 112px - 2 * self.spacing;
                 private property <length> fingerprint-width: min(self.trust-space / 2, max(112px, fingerprint-label.preferred-width + 20px));
                 private property <length> pair-limit: (self.available-width - self.spacing) / 2;
+                // With KeyVault available an empty password means "fetch it on connect".
+                private property <bool> kv-submit-visible: root.lan-open && root.keyvault-available
+                    && !root.prompt-validating && root.lan-retry-after == 0
+                    && root.lan-key-change == "" && root.lan-access-password == "";
                 if root.lan-open && root.lan-key-change != "": WorkbenchButton {
                     width: parent.fingerprint-width;
                     text: GalleryStrings.texts[224];
@@ -3358,11 +3466,16 @@ export component MainWindow inherits Window {
                     text: UiStrings.cancel;
                     clicked => { root.cancel-connection-prompt(); }
                 }
-                if root.prompt-password-required && !root.prompt-validating: WorkbenchButton {
+                if root.prompt-password-required && !root.prompt-validating && !self.kv-submit-visible: WorkbenchButton {
                     width: min(root.lan-open && root.lan-key-change != "" ? parent.trust-space - parent.fingerprint-width : parent.pair-limit,
                         max(112px, self.content-width));
                     primary: true; text: root.lan-open && root.lan-key-change != "" ? GalleryStrings.texts[223] : root.entering-invite ? UiStrings.connect : UiStrings.ok;
                     enabled: !root.lan-open ? (root.connection-password.character-count > 0 && (root.connection-password.character-count <= 6 || root.entering-invite)) : (root.lan-retry-after == 0 && (root.lan-access-password.character-count == 6 || root.entering-invite || (root.keyvault-available && root.lan-access-password == "")));
+                    clicked => { root.submit-connection-password(); }
+                }
+                if self.kv-submit-visible: WorkbenchButton {
+                    width: min(parent.pair-limit, max(112px, self.content-width));
+                    primary: true; text: KeyVaultStrings.get-password;
                     clicked => { root.submit-connection-password(); }
                 }
                 if !root.prompt-password-required && !root.prompt-pending: WorkbenchButton {

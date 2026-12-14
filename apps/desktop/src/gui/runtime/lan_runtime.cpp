@@ -261,6 +261,13 @@ void GuiRuntime::ConnectLan(const std::string& address, unsigned port,
                             std::string password, bool remember_password, bool background) {
   if (!LanAvailable() || (lan_connecting_ && !lan_connecting_->closing))
     return;
+  // Remembered so TickKeyVault can re-fetch from KeyVault once when the
+  // remote machine rejects the used password with InvalidCredentials.
+  lan_last_address_ = address;
+  lan_last_port_ = port;
+  lan_last_remember_ = remember_password;
+  lan_last_background_ = background;
+  lan_last_endpoint_ = lan::FormatEndpoint(address, port);
   try {
     auto props = std::make_shared<RemoteSession>();
     props->wall_managed_ = background;
@@ -297,6 +304,20 @@ void GuiRuntime::ConnectLan(const std::string& address, unsigned port,
     lan_error_ = error.what();
   }
 }
+namespace {
+// Maps a KeyVault failure to the stable code that LanStrings.error() and the
+// device picker localize; the raw message stays in the log for diagnostics.
+std::string KeyVaultErrorCode(keyvault::Error::Kind kind) {
+  switch (kind) {
+    case keyvault::Error::Denied: return "KeyVaultDenied";
+    case keyvault::Error::NotFound: return "KeyVaultNotFound";
+    case keyvault::Error::Ambiguous: return "KeyVaultAmbiguous";
+    case keyvault::Error::Unauthorized: return "KeyVaultUnauthorized";
+    default: return "KeyVaultUnavailable";
+  }
+}
+}  // namespace
+
 void GuiRuntime::TickKeyVault() {
   // Host: apply a password that was changed in KeyVault.
   if (keyvault_sync_ && LanAvailable() && !lan_->password_pending()) {
@@ -309,6 +330,34 @@ void GuiRuntime::TickKeyVault() {
       }
     }
   }
+  // Device picker: apply a finished KeyVault host-list load.
+  if (keyvault_hosts_ && keyvault_hosts_->loading) {
+    if (auto result = keyvault_hosts_->fetch->Take()) {
+      keyvault_hosts_->loading = false;
+      keyvault_hosts_->fetch.reset();
+      if (!result->error.empty()) {
+        keyvault_hosts_->error = KeyVaultErrorCode(result->error_kind);
+        keyvault_hosts_->hosts.clear();
+        LOG_WARN("KeyVault host list failed: {}", result->error);
+      } else {
+        keyvault_hosts_->error.clear();
+        keyvault_hosts_->hosts = std::move(result->hosts);
+      }
+    }
+  }
+  // Fallback: the remote machine rejected the password just used. When KeyVault
+  // lookups are enabled, fetch a fresh one once per endpoint instead of asking
+  // the user to type it again (a wrong KeyVault password must not loop).
+  if (LanAvailable() && lan_error_ == "InvalidCredentials" && !keyvault_connect_ &&
+      !lan_last_endpoint_.empty() &&
+      lan_keyvault_retry_endpoint_ != lan_last_endpoint_ &&
+      keyvault_config_.enabled && keyvault_config_.controller_fetch) {
+    lan_keyvault_retry_endpoint_ = lan_last_endpoint_;
+    LOG_INFO("KeyVault: the used password was rejected, requesting a fresh one from KeyVault");
+    ConnectLanWithKeyVault(lan_last_address_, lan_last_port_,
+                           lan_last_remember_, lan_last_background_);
+    return;
+  }
   // Controller: finish a connection that waited for a KeyVault password.
   if (!keyvault_connect_) return;
   auto result = keyvault_connect_->fetch->Take();
@@ -316,7 +365,11 @@ void GuiRuntime::TickKeyVault() {
   auto request = std::move(*keyvault_connect_);
   keyvault_connect_.reset();
   if (!result->error.empty() || result->password.empty()) {
-    lan_error_ = "KeyVault: " + (result->error.empty() ? std::string("no password") : result->error);
+    // The UI localizes the stable code; the raw message stays in the log.
+    if (!result->error.empty())
+      LOG_WARN("KeyVault password lookup failed: {}", result->error);
+    lan_error_ = result->error.empty() ? "KeyVaultUnavailable"
+                                       : KeyVaultErrorCode(result->error_kind);
     return;
   }
   lan_error_.clear();
@@ -339,6 +392,57 @@ bool GuiRuntime::ConnectLanWithKeyVault(const std::string& address, unsigned por
   lan_error_.clear();
   LOG_INFO("KeyVault: requesting the password of {}", lan::NormalizeAddress(address));
   return true;
+}
+
+bool GuiRuntime::ConnectLanKeyVaultEntry(const std::string& entry_id, const std::string& address,
+                                         unsigned port, bool remember_password, bool background) {
+  if (!KeyVaultPickerEnabled()) return false;
+  if (keyvault_connect_) return true;  // a lookup is already waiting
+  if (entry_id.empty())
+    return ConnectLanWithKeyVault(address, port, remember_password, background);
+  KeyVaultConnect request;
+  request.fetch = std::make_unique<keyvault::PasswordFetch>(
+      keyvault_config_, path_manager_->GetConfigPath(), address, entry_id);
+  request.entry_id = entry_id;
+  request.address = address;
+  request.port = port;
+  request.remember = remember_password;
+  request.background = background;
+  keyvault_connect_ = std::move(request);
+  lan_error_.clear();
+  LOG_INFO("KeyVault: requesting the password of the selected host {}", address);
+  return true;
+}
+
+bool GuiRuntime::KeyVaultHostsLoading() const {
+  return keyvault_hosts_ && keyvault_hosts_->loading;
+}
+
+const std::vector<keyvault::HostEntry>& GuiRuntime::KeyVaultHosts() const {
+  static const std::vector<keyvault::HostEntry> empty;
+  return keyvault_hosts_ ? keyvault_hosts_->hosts : empty;
+}
+
+const std::string& GuiRuntime::KeyVaultHostsError() const {
+  static const std::string empty;
+  return keyvault_hosts_ ? keyvault_hosts_->error : empty;
+}
+
+void GuiRuntime::RefreshKeyVaultHosts() {
+  if (!KeyVaultPickerEnabled()) return;
+  if (keyvault_hosts_ && keyvault_hosts_->loading) return;  // one load at a time
+  KeyVaultHostList list;
+  list.loading = true;
+  // Include keyvault.json's host_address so a machine reached by that alias is
+  // recognized as local; the live listener address covers the rest.
+  auto local_addresses = keyvault::CollectLocalAddresses(
+      keyvault_config_.host_address,
+      lan_ ? lan_->identity().settings().value("address", std::string()) : std::string(), {});
+  list.fetch = std::make_unique<keyvault::HostListFetch>(
+      keyvault_config_, path_manager_->GetConfigPath(), std::move(local_addresses),
+      keyvault::LocalDeviceName(),
+      keyvault_sync_ ? keyvault_sync_->self_entry_id() : std::string{});
+  keyvault_hosts_ = std::move(list);
 }
 
 std::shared_ptr<PeerEventHandler> GuiRuntime::ControllerEvents(

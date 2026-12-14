@@ -93,6 +93,9 @@ class GuiRuntime : protected gui_detail::GuiState {
   struct KeyVaultConnect {
     std::unique_ptr<keyvault::PasswordFetch> fetch;
     std::string address;
+    // Non-empty: fetch the password of this exact KeyVault entry, which avoids
+    // the Ambiguous error when several logins share one address.
+    std::string entry_id;
     unsigned port = 0;
     bool remember = false, background = false;
   };
@@ -101,9 +104,45 @@ class GuiRuntime : protected gui_detail::GuiState {
   // completes. Returns false if KeyVault lookups are disabled.
   bool ConnectLanWithKeyVault(const std::string& address, unsigned port,
                               bool remember_password, bool background);
+  // Connects to the machine picked in the KeyVault device list: the password
+  // is fetched by entry id. `address` is only used for the approval reason and
+  // as a lookup fallback when entry_id is empty. Returns false when KeyVault
+  // lookups are disabled or a lookup is already waiting.
+  bool ConnectLanKeyVaultEntry(const std::string& entry_id, const std::string& address,
+                               unsigned port, bool remember_password, bool background);
+  // True while a KeyVault password lookup (or its connection) is in flight:
+  // the UI shows the "waiting for KeyVault approval" state.
+  bool KeyVaultFetchPending() const { return keyvault_connect_.has_value(); }
   void TickKeyVault();
   // Re-reads keyvault.json and restarts host sync (after a settings change).
   void ReloadKeyVault();
+
+  // KeyVault device picker: remote machines stored in KeyVault, with the
+  // current machine filtered out. RefreshKeyVaultHosts() reloads (call when
+  // the picker opens or the user presses refresh); KeyVaultHosts() returns the
+  // finished filtered list, KeyVaultHostsLoading()/KeyVaultHostsError() the
+  // current load state. All state lives on the GUI thread and is updated by
+  // TickKeyVault().
+  struct KeyVaultHostList {
+    std::unique_ptr<keyvault::HostListFetch> fetch;
+    std::vector<keyvault::HostEntry> hosts;
+    std::string error;
+    bool loading = false;
+  };
+  std::optional<KeyVaultHostList> keyvault_hosts_;
+  bool KeyVaultPickerEnabled() const {
+    return keyvault_config_.enabled && keyvault_config_.controller_fetch;
+  }
+  void RefreshKeyVaultHosts();
+  bool KeyVaultHostsLoading() const;
+  const std::vector<keyvault::HostEntry>& KeyVaultHosts() const;
+  const std::string& KeyVaultHostsError() const;
+  // Endpoint of the most recent ConnectLan attempt, and the endpoint the
+  // InvalidCredentials fallback already re-fetched once (one retry per
+  // endpoint, so a wrong KeyVault password cannot loop).
+  std::string lan_last_endpoint_, lan_keyvault_retry_endpoint_, lan_last_address_;
+  unsigned lan_last_port_ = 0;
+  bool lan_last_remember_ = false, lan_last_background_ = false;
 
   struct CloudInviteState {
     std::mutex mutex;
