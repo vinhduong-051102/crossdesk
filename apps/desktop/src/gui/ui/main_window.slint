@@ -1995,7 +1995,7 @@ export component MainWindow inherits Window {
                     width: kv-pick-label.preferred-width + 46px; height: 28px;
                     background: kv-pick.pressed ? ControlStyle.pressed : kv-pick.has-hover ? ControlStyle.hover : ControlStyle.surface;
                     border-radius: UiRadius.control;
-                    outline-color: UiSurface.edge; outline-width: 1px;
+                    outline-color: UiSurface.edge;
                     Text {
                         x: 30px; width: parent.width - 40px; height: parent.height;
                         text: KeyVaultStrings.pick-host;
@@ -3423,7 +3423,7 @@ export component MainWindow inherits Window {
             }
             if root.prompt-password-required && !root.prompt-validating && !root.entering-invite: Rectangle {
                 x: (parent.width - self.width) / 2;
-                y: connection-prompt-text.y + connection-prompt-text.height + 64px + (self.parent.kv-hint-visible ? 20px : 0px);
+                y: connection-prompt-text.y + connection-prompt-text.height + 64px + (parent.kv-hint-visible ? 20px : 0px);
                 width: remember-label.preferred-width + 29px; height: 21px;
                 if root.lan-open: ImGuiCheckBox { x: 0px; y: 0px; checked <=> root.lan-remember-password; }
                 if !root.lan-open: ImGuiCheckBox { x: 0px; y: 0px; checked <=> root.connection-remember-password; }

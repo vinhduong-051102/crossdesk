@@ -873,9 +873,9 @@ bool VerifyKeyVaultUi() {
     const std::string original(get());
     const std::string probe(std::string(name) + "-probe");
     bool ok = !original.empty();
-    set(probe);
+    set(slint::SharedString(probe));
     ok = ok && std::string(get()) == probe;
-    set(original);
+    set(slint::SharedString(original));
     ok = ok && std::string(get()) == original;
     if (!ok) {
       std::cerr << "KeyVault string '" << name << "' failed its round-trip\n";
@@ -884,58 +884,58 @@ bool VerifyKeyVaultUi() {
   };
   bool strings_ok =
       check_string([&] { return std::string(strings.get_pick_host()); },
-                   [&](const std::string& value) { strings.set_pick_host(value); },
+                   [&](const slint::SharedString& value) { strings.set_pick_host(value); },
                    "pick-host") &&
       check_string([&] { return std::string(strings.get_search_placeholder()); },
-                   [&](const std::string& value) { strings.set_search_placeholder(value); },
+                   [&](const slint::SharedString& value) { strings.set_search_placeholder(value); },
                    "search-placeholder") &&
       check_string([&] { return std::string(strings.get_refresh()); },
-                   [&](const std::string& value) { strings.set_refresh(value); },
+                   [&](const slint::SharedString& value) { strings.set_refresh(value); },
                    "refresh") &&
       check_string([&] { return std::string(strings.get_loading_hosts()); },
-                   [&](const std::string& value) { strings.set_loading_hosts(value); },
+                   [&](const slint::SharedString& value) { strings.set_loading_hosts(value); },
                    "loading-hosts") &&
       check_string([&] { return std::string(strings.get_no_hosts()); },
-                   [&](const std::string& value) { strings.set_no_hosts(value); },
+                   [&](const slint::SharedString& value) { strings.set_no_hosts(value); },
                    "no-hosts") &&
       check_string([&] { return std::string(strings.get_no_matching_hosts()); },
-                   [&](const std::string& value) { strings.set_no_matching_hosts(value); },
+                   [&](const slint::SharedString& value) { strings.set_no_matching_hosts(value); },
                    "no-matching-hosts") &&
       check_string([&] { return std::string(strings.get_access_always()); },
-                   [&](const std::string& value) { strings.set_access_always(value); },
+                   [&](const slint::SharedString& value) { strings.set_access_always(value); },
                    "access-always") &&
       check_string([&] { return std::string(strings.get_access_ask()); },
-                   [&](const std::string& value) { strings.set_access_ask(value); },
+                   [&](const slint::SharedString& value) { strings.set_access_ask(value); },
                    "access-ask") &&
       check_string([&] { return std::string(strings.get_access_never()); },
-                   [&](const std::string& value) { strings.set_access_never(value); },
+                   [&](const slint::SharedString& value) { strings.set_access_never(value); },
                    "access-never") &&
       check_string([&] { return std::string(strings.get_get_password()); },
-                   [&](const std::string& value) { strings.set_get_password(value); },
+                   [&](const slint::SharedString& value) { strings.set_get_password(value); },
                    "get-password") &&
       check_string([&] { return std::string(strings.get_waiting_approval()); },
-                   [&](const std::string& value) { strings.set_waiting_approval(value); },
+                   [&](const slint::SharedString& value) { strings.set_waiting_approval(value); },
                    "waiting-approval") &&
       check_string([&] { return std::string(strings.get_password_selected()); },
-                   [&](const std::string& value) { strings.set_password_selected(value); },
+                   [&](const slint::SharedString& value) { strings.set_password_selected(value); },
                    "password-selected") &&
       check_string([&] { return std::string(strings.get_manual_password()); },
-                   [&](const std::string& value) { strings.set_manual_password(value); },
+                   [&](const slint::SharedString& value) { strings.set_manual_password(value); },
                    "manual-password") &&
       check_string([&] { return std::string(strings.get_error_denied()); },
-                   [&](const std::string& value) { strings.set_error_denied(value); },
+                   [&](const slint::SharedString& value) { strings.set_error_denied(value); },
                    "error-denied") &&
       check_string([&] { return std::string(strings.get_error_not_found()); },
-                   [&](const std::string& value) { strings.set_error_not_found(value); },
+                   [&](const slint::SharedString& value) { strings.set_error_not_found(value); },
                    "error-not-found") &&
       check_string([&] { return std::string(strings.get_error_ambiguous()); },
-                   [&](const std::string& value) { strings.set_error_ambiguous(value); },
+                   [&](const slint::SharedString& value) { strings.set_error_ambiguous(value); },
                    "error-ambiguous") &&
       check_string([&] { return std::string(strings.get_error_unauthorized()); },
-                   [&](const std::string& value) { strings.set_error_unauthorized(value); },
+                   [&](const slint::SharedString& value) { strings.set_error_unauthorized(value); },
                    "error-unauthorized") &&
       check_string([&] { return std::string(strings.get_error_unavailable()); },
-                   [&](const std::string& value) { strings.set_error_unavailable(value); },
+                   [&](const slint::SharedString& value) { strings.set_error_unavailable(value); },
                    "error-unavailable");
   if (!strings_ok) return false;
 
@@ -966,9 +966,11 @@ bool VerifyKeyVaultUi() {
     return false;
   }
   const auto row = window->get_keyvault_hosts()->row_data(0);
-  if (std::string(row.entry_id) != "entry-a" || std::string(row.title) != "Workstation" ||
-      std::string(row.address) != "192.168.1.20" || std::string(row.subtitle) != "alice" ||
-      std::string(row.access) != "always") {
+  if (!row || std::string(row->entry_id) != "entry-a" ||
+      std::string(row->title) != "Workstation" ||
+      std::string(row->address) != "192.168.1.20" ||
+      std::string(row->subtitle) != "alice" ||
+      std::string(row->access) != "always") {
     std::cerr << "KeyVaultHostItem fields must survive the model sync\n";
     return false;
   }
@@ -1016,8 +1018,8 @@ bool VerifyKeyVaultUi() {
   int connects = 0;
   std::string connect_endpoint, connect_password;
   lan->on_lan_prepare_connect([&](slint::SharedString endpoint, bool) {
-    lan->set_lan_remote_address(std::string(endpoint));
-    return std::string();
+    lan->set_lan_remote_address(endpoint);
+    return slint::SharedString();
   });
   lan->on_lan_connect([&](slint::SharedString endpoint, slint::SharedString,
                           slint::SharedString password, bool) {

@@ -243,9 +243,8 @@ function setup_targets()
         set_default(false)
         add_rules("crossdesk.build_identity")
         add_packages("spdlog", "nlohmann_json", "cpp-httplib", "openssl3")
-        add_deps("minirtc", "private_file", "desktop_credentials")
+        add_deps("minirtc", "private_file", "rd_log", "desktop_credentials")
         add_files("apps/desktop/tests/keyvault_host_filter_test.cpp",
-                  "apps/desktop/src/log/rd_log.cpp",
                   "apps/desktop/src/keyvault/keyvault_bridge.cpp",
                   "apps/desktop/src/network/lan/lan_identity.cpp",
                   "apps/desktop/src/network/lan/lan_password.cpp")
@@ -253,6 +252,7 @@ function setup_targets()
         add_includedirs("apps/desktop/src/log")
         add_includedirs("apps/desktop/src/common")
         if is_os("windows") then
+            add_deps("windows_unattended_config")
             add_syslinks("ws2_32", "Advapi32", "iphlpapi")
         elseif is_os("macosx") then
             add_frameworks("SystemConfiguration", "CoreFoundation")
