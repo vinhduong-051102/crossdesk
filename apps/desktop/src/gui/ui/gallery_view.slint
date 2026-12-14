@@ -93,7 +93,7 @@ export component KeyVaultHostDropdown inherits FlatSurface {
     callback dismiss();
 
     // The runtime reports stable KeyVault codes; map them to localized text.
-    private function error-text(code: string) -> string {
+    pure function error-text(code: string) -> string {
         if code == "KeyVaultDenied" { return KeyVaultStrings.error-denied; }
         if code == "KeyVaultNotFound" { return KeyVaultStrings.error-not-found; }
         if code == "KeyVaultAmbiguous" { return KeyVaultStrings.error-ambiguous; }
