@@ -90,8 +90,20 @@ std::string PeerEventHandler::UnlockChannelBinding() const {
   return session && session->channel ? session->channel->unlock_channel_binding : std::string{};
 }
 
-bool PeerEventHandler::DataAllowed() const {
-  if (!direct_bound_) return !owner_.config_center_->IsIpDirectOnly();
+bool PeerEventHandler::DataAllowed(std::string_view remote_id) const {
+  if (!direct_bound_) {
+    if (!owner_.config_center_->IsIpDirectOnly()) return true;
+#ifdef _WIN32
+    if (owner_.managed_host_frontend_ && this == owner_.peer_events_.get()) {
+      if (!remote_id.empty()) {
+        return remote_id.rfind("lan/", 0) == 0 &&
+               owner_.IsMirroredController(std::string(remote_id));
+      }
+      return owner_.HasMirroredLanController();
+    }
+#endif
+    return false;
+  }
   auto session = direct_.lock();
   return session && session->authorized && !session->closing;
 }
@@ -917,7 +929,8 @@ void GuiRuntime::SendHostInformation(const std::string& id, nlohmann::json infor
   std::lock_guard publish(host_information_mutex_);
 #if defined(_WIN32) || defined(__APPLE__) || (defined(__linux__) && !defined(__OHOS__))
   // A mirrored frontend passes its metadata through the transport owner.
-  if (!managed_host_frontend_ || id.rfind("lan/", 0) == 0) {
+  if (!managed_host_frontend_ ||
+      (id.rfind("lan/", 0) == 0 && !IsMirroredController(id))) {
     std::shared_lock lock(connection_status_mutex_);
     auto& host = information["host_info"];
     host["lock_on_disconnect"] = config_center_->IsLockOnDisconnect();

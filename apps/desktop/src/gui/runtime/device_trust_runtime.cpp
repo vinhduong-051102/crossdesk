@@ -21,9 +21,9 @@ void GuiRuntime::InitializeTrustedDevices(const std::filesystem::path& directory
 
 bool GuiRuntime::TrustedControllerAllowed(const std::string& id) {
 #ifdef _WIN32
-  if (managed_host_frontend_ && id.rfind("lan/", 0) != 0) {
-    std::lock_guard lock(local_host_state_mutex_);
-    return mirrored_controllers_.contains(id);
+  if (managed_host_frontend_) {
+    if (IsMirroredController(id)) return true;
+    if (id.rfind("lan/", 0) != 0) return false;
   }
 #endif
   if (!config_center_ || !config_center_->IsTrustedDevicesOnly()) return true;

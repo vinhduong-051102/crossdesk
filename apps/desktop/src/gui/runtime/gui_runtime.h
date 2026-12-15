@@ -448,6 +448,22 @@ class GuiRuntime : protected gui_detail::GuiState {
                               const char* data, size_t size, bool trusted);
   void PublishLocalHostStatus();
   bool SendLocalHostCommand(nlohmann::json message);
+  bool IsMirroredController(const std::string& id) {
+    if (!managed_host_frontend_) return false;
+    std::lock_guard lock(local_host_state_mutex_);
+    return mirrored_controllers_.contains(id);
+  }
+  bool HasMirroredLanController() {
+    if (!managed_host_frontend_) return false;
+    std::lock_guard lock(local_host_state_mutex_);
+    for (const auto& [id, _] : mirrored_controllers_) {
+      if (id.rfind("lan/", 0) == 0) return true;
+    }
+    return false;
+  }
+#else
+  bool IsMirroredController(const std::string&) { return false; }
+  bool HasMirroredLanController() { return false; }
 #endif
   bool UserSessionFeaturesAvailable() const {
 #ifdef _WIN32

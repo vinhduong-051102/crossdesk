@@ -8,6 +8,7 @@
 #define _CLIPBOARD_TEXT_CHANNELS_H_
 
 #include <atomic>
+#include <chrono>
 #include <memory>
 #include <mutex>
 #include <unordered_map>
@@ -23,12 +24,15 @@ namespace crossdesk {
 class ClipboardTextChannels {
  public:
   static constexpr size_t kMaxTextBytes = 4 * 1024 * 1024;
+  static constexpr auto kReceiptTimeout = std::chrono::seconds(5);
 
   enum class WriteState { Pending, Applied, Rejected };
   struct Receipt {
-    Receipt(uint32_t request, uint64_t revision) : id(request), revision(revision) {}
+    Receipt(uint32_t request, uint64_t revision)
+        : id(request), revision(revision), started_at(std::chrono::steady_clock::now()) {}
     const uint32_t id;
     const uint64_t revision;
+    const std::chrono::steady_clock::time_point started_at;
     std::atomic<WriteState> state{WriteState::Pending};
   };
 
@@ -52,8 +56,31 @@ class ClipboardTextChannels {
     std::lock_guard lock(mutex_);
     const auto it = peers_.find(remote);
     if (it == peers_.end()) return {};
-    const auto& receipt = it->second->receipt;
-    return receipt && receipt->revision == revision ? receipt : nullptr;
+    auto& receipt = it->second->receipt;
+    if (!receipt || receipt->revision != revision) return {};
+    const auto state = receipt->state.load();
+    if (state == WriteState::Rejected) {
+      receipt.reset();
+      return {};
+    }
+    if (state == WriteState::Pending &&
+        std::chrono::steady_clock::now() - receipt->started_at >= kReceiptTimeout) {
+      receipt->state = WriteState::Rejected;
+      receipt.reset();
+      return {};
+    }
+    return receipt;
+  }
+
+  void ClearWrite(const std::string& remote, uint32_t id) {
+    std::lock_guard lock(mutex_);
+    const auto it = peers_.find(remote);
+    if (it == peers_.end()) return;
+    auto& receipt = it->second->receipt;
+    if (!receipt || (id && receipt->id != id)) return;
+    if (receipt->state.load() == WriteState::Pending)
+      receipt->state = WriteState::Rejected;
+    receipt.reset();
   }
 
   std::shared_ptr<Receipt> StartWrite(const std::string& remote, uint64_t revision) {
@@ -71,9 +98,11 @@ class ClipboardTextChannels {
     std::lock_guard lock(mutex_);
     const auto it = peers_.find(remote);
     if (it == peers_.end()) return;
-    const auto& receipt = it->second->receipt;
-    if (receipt && receipt->id == id)
+    auto& receipt = it->second->receipt;
+    if (receipt && receipt->id == id) {
       receipt->state = applied ? WriteState::Applied : WriteState::Rejected;
+      if (!applied) receipt.reset();
+    }
   }
 
   enum class SendResult { Sent, PeerLimit, TooLarge, Failed };
@@ -102,6 +131,7 @@ class ClipboardTextChannels {
     std::string text;
     std::weak_ptr<void> connection;
     uint32_t request = 0;
+    bool rejected = false;
   };
 
   // Called only after admission. HostInfo and clipboard use different
@@ -112,6 +142,10 @@ class ClipboardTextChannels {
     if (data.empty() || data.size() > kMaxClipboardBytes) {
       const auto it = peers_.find(remote);
       if (it != peers_.end()) it->second->assembler.Cancel();
+      if (data.size() >= web_clipboard::kHeaderBytes &&
+          web_clipboard::Read32(data.data()) == web_clipboard::kText) {
+        return {{}, {}, web_clipboard::Read32(data.data() + 4), true};
+      }
       return {};
     }
     const auto& peer = PeerFor(remote);
@@ -121,8 +155,20 @@ class ClipboardTextChannels {
       peer->input_generation = input_generation;
     }
     if (data.size() >= web_clipboard::kHeaderBytes &&
-        web_clipboard::Read32(data.data()) == web_clipboard::kText)
-      return {peer->assembler.ReceiveText(data, kMaxTextBytes), peer, web_clipboard::Read32(data.data() + 4)};
+        web_clipboard::Read32(data.data()) == web_clipboard::kText) {
+      const uint32_t request = web_clipboard::Read32(data.data() + 4);
+      const uint32_t total = web_clipboard::Read32(data.data() + 8);
+      const uint32_t offset = web_clipboard::Read32(data.data() + 12);
+      auto text = peer->assembler.ReceiveText(data, kMaxTextBytes);
+      if (!text.empty()) return {std::move(text), peer, request, false};
+      const size_t payload = data.size() - web_clipboard::kHeaderBytes;
+      const bool still_assembling =
+          total > 0 && total <= kMaxTextBytes && payload > 0 &&
+          data.size() <= web_clipboard::kHeaderBytes + web_clipboard::kChunkBytes &&
+          offset < total && payload < total - offset &&
+          data.substr(web_clipboard::kHeaderBytes).find('\0') == std::string_view::npos;
+      return {{}, peer, request, !still_assembling};
+    }
     peer->assembler.Cancel();
     if (data.find('\0') != std::string_view::npos) return {};
     return {std::string(data), peer};

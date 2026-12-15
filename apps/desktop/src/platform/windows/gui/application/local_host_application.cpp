@@ -195,8 +195,14 @@ void GuiApplication::TickLocalHost() {
   };
   const auto ensure_mirror = [this, &remove_mirror](
       const std::string& id, uint64_t epoch, int64_t connected_at) {
-    if (config_center_->IsIpDirectOnly() || !peer_ || !peer_events_ ||
+    const bool is_lan = id.rfind("lan/", 0) == 0;
+    if ((!is_lan && config_center_->IsIpDirectOnly()) || !peer_ || !peer_events_ ||
         !epoch || id.empty() || id.size() > 128) return false;
+    if (is_lan) {
+      // Do not mirror a LAN session already owned directly by this GUI process.
+      std::shared_lock lock(remote_sessions_mutex_);
+      if (lan_controllers_.contains(id)) return false;
+    }
     uint64_t existing = 0;
     {
       std::lock_guard lock(local_host_state_mutex_);

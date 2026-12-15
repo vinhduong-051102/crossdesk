@@ -4,6 +4,7 @@
 #include <X11/Xlib.h>
 #include <X11/extensions/Xfixes.h>
 #include <SDL3/SDL_clipboard.h>
+#include <SDL3/SDL_error.h>
 
 #include <chrono>
 #include <climits>
@@ -155,13 +156,17 @@ std::optional<std::vector<std::string>> Clipboard::GetFiles() {
   for (const char* type : {"x-special/gnome-copied-files", "text/uri-list"}) {
     if (!SDL_HasClipboardData(type)) continue;
     size_t size = 0;
+    SDL_ClearError();
     void* data = SDL_GetClipboardData(type, &size);
+    if (!data) {
+      LOG_WARN("Failed to read Linux clipboard file data ({}): {}", type, SDL_GetError());
+      return std::nullopt;
+    }
     std::vector<std::string> paths;
-    if (data && size <= 1024 * 1024)
+    if (size <= 1024 * 1024)
       paths = clipboard_uri::Decode(std::string_view(static_cast<const char*>(data), size));
     SDL_free(data);
-    if (paths.empty()) return std::nullopt;
-    return paths;
+    if (!paths.empty()) return paths;
   }
   return std::vector<std::string>{};
 }

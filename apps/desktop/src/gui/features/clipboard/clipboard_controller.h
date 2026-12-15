@@ -157,6 +157,9 @@ private:
     std::unordered_set<std::string> devices;
   } paused_text_;
   std::chrono::steady_clock::time_point next_poll_{};
+  // Suppresses echo notifications on backends without a change counter (Linux
+  // X11/XWayland) when a clipboard manager reclaims selection after our write.
+  std::chrono::steady_clock::time_point local_write_suppress_until_{};
   bool local_files_ = false;
   std::weak_ptr<gui_detail::RemoteSession> deferred_file_session_;
 #ifdef _WIN32

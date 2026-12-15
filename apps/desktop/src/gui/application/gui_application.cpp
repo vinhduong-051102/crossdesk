@@ -1886,9 +1886,10 @@ bool GuiApplication::InitializeSDL() {
     LOG_ERROR("SDL initialization failed: {}", SDL_GetError());
     return false;
   }
-#ifdef _WIN32
-  // Slint owns the visible windows. SDL needs a window of its own to take
-  // ownership of the Win32 clipboard. SDL_Quit destroys it with the video driver.
+#if defined(_WIN32) || (defined(__linux__) && !defined(__OHOS__))
+  // Slint owns the visible windows. SDL needs a hidden window of its own to
+  // own the clipboard and receive SDL_EVENT_CLIPBOARD_UPDATE from startup on
+  // Windows and Linux (X11/XWayland). SDL_Quit destroys it with the video driver.
   if (!SDL_CreateWindow("CrossDesk Clipboard", 1, 1, SDL_WINDOW_HIDDEN)) {
     LOG_WARN("Failed to create clipboard owner window: {}", SDL_GetError());
   }

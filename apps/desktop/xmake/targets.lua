@@ -236,6 +236,14 @@ function setup_targets()
         set_default(false)
         add_files("apps/desktop/tests/connection_status_protocol_test.cpp")
 
+    target("clipboard_sync_protocol_test")
+        set_kind("binary")
+        set_default(false)
+        add_deps("crossdesk_wire")
+        add_includedirs("apps/desktop/src/common",
+                        "apps/desktop/src/gui/features/clipboard")
+        add_files("apps/desktop/tests/clipboard_sync_protocol_test.cpp")
+
     -- Unit tests for the KeyVault host list current-device filter. The filter
     -- runs on injected address sets, so no KeyVault server is required.
     target("keyvault_host_filter_test")

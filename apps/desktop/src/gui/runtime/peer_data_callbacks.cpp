@@ -132,13 +132,14 @@ void PeerEventHandler::OnReceiveDataBuffer(
   auto *handler = static_cast<PeerEventHandler *>(user_data);
   if (!handler) return;
   auto callback = handler->EnterCallback();
-  if (!callback || handler->QueueEarlyData(data, size, src_id, src_id_size) ||
-      !handler->DataAllowed())
+  if (!callback || handler->QueueEarlyData(data, size, src_id, src_id_size))
     return;
   GuiRuntime* runtime = &handler->owner_;
 
   std::string source_id = std::string(src_id, src_id_size);
   const auto remote_id = handler->ConnectionKey(user_id, user_id_size);
+  if (!handler->DataAllowed(remote_id))
+    return;
   if (source_id == runtime->control_data_label_ &&
       runtime->HandleDeviceTrustMessage(remote_id, handler, data, size)) return;
   const auto viewer = runtime->FindRemoteSession(remote_id);

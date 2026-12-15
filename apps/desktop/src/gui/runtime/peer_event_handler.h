@@ -12,6 +12,7 @@
 #include <memory>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "features/clipboard/clipboard_text_channels.h"
@@ -39,7 +40,7 @@ public:
   std::string ConnectionKey(const char* id, size_t size) const;
   std::string WireId(const std::string& key) const;
   std::string UnlockChannelBinding() const;
-  bool DataAllowed() const;
+  bool DataAllowed(std::string_view remote_id = {}) const;
   ClipboardTextChannels& ClipboardText() { return clipboard_text_; }
   DeviceLogin& Login() { return device_login_; }
   void BindIdViewer(const std::string& target) { viewer_target_ = target; }

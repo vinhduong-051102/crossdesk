@@ -286,13 +286,16 @@ int KeyboardController::SendKeyCommand(int key_code, bool is_down,
     if (!is_down) suppressed_paste_key_ = 0;
     return 0;
   }
+  if (suppressed_paste_key_ && is_down) {
+    suppressed_paste_key_ = 0;
+  }
   if (is_down && IsPasteShortcut(key_code)) {
     const auto sample = owner_.clipboard_.PreparePaste();
     if (sample.reading ||
-        (sample.receipt && sample.receipt->state != ClipboardTextChannels::WriteState::Applied)) {
+        (sample.receipt && sample.receipt->state == ClipboardTextChannels::WriteState::Pending)) {
       paste_receipt_ = sample.receipt;
       paste_generation_ = sample.generation;
-      paste_deadline_ = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+      paste_deadline_ = std::chrono::steady_clock::now() + std::chrono::milliseconds(2000);
       paste_queue_.push_back(CapturedKeyboardQueue::Event{input, {}});
       FlushPendingPaste();
       return 0;
@@ -358,7 +361,7 @@ void KeyboardController::FlushPendingPaste() {
   if (!paste_receipt_) paste_receipt_ = sample.receipt;
   using State = ClipboardTextChannels::WriteState;
   const bool superseded = sample.generation != paste_generation_ ||
-                          (!sample.reading && sample.receipt != paste_receipt_);
+                          (!sample.reading && sample.receipt && sample.receipt != paste_receipt_);
   const auto state = paste_receipt_ ? paste_receipt_->state.load() : State::Applied;
   const bool busy = !superseded && (sample.reading || state == State::Pending);
   if (busy && std::chrono::steady_clock::now() < paste_deadline_) return;
@@ -367,8 +370,18 @@ void KeyboardController::FlushPendingPaste() {
   // press and repeats until release, then deliver subsequent typing in order.
   auto queued = std::exchange(paste_queue_, {});
   const auto paste_key = std::get<CapturedKeyboardQueue::Event>(queued.front()).key;
-  paste_receipt_.reset();
+  const auto receipt = std::exchange(paste_receipt_, {});
   if (busy || superseded || state == State::Rejected) {
+    if (receipt) {
+      if (const auto session = owner_.FindRemoteSession(owner_.controlled_remote_id_);
+          session && session->peer_events_) {
+        session->peer_events_->ClipboardText().ClearWrite(session->remote_id_, receipt->id);
+      } else if (receipt->state.load() == State::Pending) {
+        receipt->state = State::Rejected;
+      }
+    }
+    LOG_WARN("Clipboard paste sync failed: request={}, state={}, busy={}, superseded={}",
+             receipt ? receipt->id : 0, static_cast<int>(state), busy, superseded);
     suppressed_paste_key_ = paste_key.key_code;
     owner_.clipboard_.ReportPasteFailure();
   } else {

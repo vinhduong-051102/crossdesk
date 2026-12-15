@@ -19,7 +19,7 @@ bool GuiRuntime::IsAuthorizedController(const std::string& remote_id) {
   if (!TrustedControllerAllowed(remote_id)) return false;
   if (remote_id.rfind("lan/", 0) == 0) {
     const auto events = ControllerEvents(remote_id);
-    if (!events || !events->DataAllowed()) return false;
+    if (!events || !events->DataAllowed(remote_id)) return false;
   }
   // Connections appear here only after the existing password/signalling/RTC
   // admission path. Outgoing/viewer sessions live in remote_sessions_ instead.

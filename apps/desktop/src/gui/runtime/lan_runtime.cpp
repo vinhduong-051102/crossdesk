@@ -447,28 +447,33 @@ void GuiRuntime::RefreshKeyVaultHosts() {
 
 std::shared_ptr<PeerEventHandler> GuiRuntime::ControllerEvents(
     const std::string& id) {
-  std::shared_lock lock(remote_sessions_mutex_);
-  auto it = lan_controllers_.find(id);
-  return it == lan_controllers_.end()
-             ? (id.rfind("lan/", 0) == 0 ? nullptr : peer_events_)
-             : it->second.events;
+  {
+    std::shared_lock lock(remote_sessions_mutex_);
+    auto it = lan_controllers_.find(id);
+    if (it != lan_controllers_.end()) return it->second.events;
+  }
+  if (id.rfind("lan/", 0) == 0 && !IsMirroredController(id)) return nullptr;
+  return peer_events_;
 }
 int GuiRuntime::WithController(
     const std::string& id,
     const std::function<int(MiniRtcPeerPtr*, const std::string&)>& operation,
     bool require_trusted) {
   if (require_trusted && !TrustedControllerAllowed(id)) return -1;
+  const bool is_lan = id.rfind("lan/", 0) == 0;
+  const bool mirrored_lan = is_lan && IsMirroredController(id);
   std::shared_lock lock(remote_sessions_mutex_);
   auto it = lan_controllers_.find(id);
+  if (it == lan_controllers_.end() && is_lan && !mirrored_lan) return -1;
   auto events = it == lan_controllers_.end() ? peer_events_ : it->second.events;
-  if (it == lan_controllers_.end() && id.rfind("lan/", 0) == 0) return -1;
   MiniRtcPeerPtr* peer =
       it == lan_controllers_.end() ? peer_ : it->second.session->peer;
-  if (!peer || !events || !events->DataAllowed()) return -1;
+  if (!peer || !events) return -1;
   auto callback = events->EnterCallback();
   if (!callback) return -1;
   const auto wire_id = events->WireId(id);
   lock.unlock();
+  if (!events->DataAllowed(id)) return -1;
   return operation(peer, wire_id);
 }
 int GuiRuntime::SendControllerData(const std::string& id, const char* data,
