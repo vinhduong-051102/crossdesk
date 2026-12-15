@@ -3,7 +3,6 @@ name: CLI native builds and npm packages
 on:
   push:
     branches: ["**"]
-    tags-ignore: ["cli-v*", "mcp-v*"]
   pull_request:
   workflow_dispatch:
   workflow_call:
@@ -168,8 +167,21 @@ jobs:
             native_package_dir=$(cygpath -m "$native_package_dir")
           fi
           npm --prefix apps/mcp run pack:npm -- --native-package-dir "$native_package_dir"
-      - uses: actions/upload-artifact@v6
+      - name: Verify MCP artifact archive
+        shell: bash
+        run: |
+          shopt -s nullglob
+          mcp_archives=(build/npm-mcp/*.tgz)
+          if [[ ${#mcp_archives[@]} -ne 1 || ! -f "${mcp_archives[0]}" ]]; then
+            echo "Expected exactly one MCP archive in build/npm-mcp/, found ${#mcp_archives[@]}" >&2
+            ls -la build/npm-mcp || true
+            exit 1
+          fi
+          ls -lh "${mcp_archives[@]}"
+      - name: Upload MCP artifact
+        uses: actions/upload-artifact@v6
         with:
           name: crossdesk-mcp-${{ matrix.target }}
           path: build/npm-mcp/*.tgz
           if-no-files-found: error
+          overwrite: true
