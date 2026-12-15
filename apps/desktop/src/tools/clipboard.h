@@ -8,6 +8,7 @@
 #define _CLIPBOARD_H_
 
 #include "clipboard_file_promise.h"
+#include "clipboard_image.h"
 
 #include <functional>
 #include <cstdint>
@@ -39,6 +40,10 @@ class Clipboard {
 
   static bool HasText();
 
+  // Metadata only. May be sampled by a transport callback after UI initialization.
+  // Zero indicates that a native change counter is unavailable.
+  static uint64_t ChangeCount();
+
   // Main/UI thread only. File paths are UTF-8; a nonempty list takes precedence
   // over a file manager's accompanying text representation. No move/delete.
 #ifdef _WIN32
@@ -48,8 +53,11 @@ class Clipboard {
 #else
   static std::optional<std::vector<std::string>> GetFiles();
 #endif
+  // Inspect native pixels alongside the file list from the same copy.
+  // An empty image preserves the files. Retry a busy clipboard on nullopt.
+  static std::optional<ClipboardImage> GetImage(uint64_t& sequence,
+                                                const std::vector<std::string>& files);
   static bool SetFiles(const std::vector<std::string>& paths);
-  static uint64_t ChangeCount();
   // Publish metadata only. File contents are requested by an actual OS paste.
   // Keep enumerators distinct from X11 macros, including None and Success.
   enum class FileOfferError { NoError, UnavailableRuntime, MountFailed, PublishFailed };

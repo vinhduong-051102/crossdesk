@@ -19,7 +19,7 @@ void GuiRuntime::RegisterStreams(MiniRtcPeerPtr* peer, size_t displays) {
     MiniRtcAddVideoStream(peer, id.c_str());
   }
   MiniRtcAddAudioStreamWithContentType(peer, audio_label_.c_str(),
-                                       MiniRtcAudioContentType::SystemAudio);
+                                       MiniRtcAudioContentTypeSystemAudio);
   MiniRtcAddDataStream(peer, data_label_.c_str(), false);
   for (const auto& label :
        {mouse_label_, std::string(kCursorImageStream), keyboard_label_, control_data_label_, file_label_,
@@ -30,7 +30,7 @@ void GuiRuntime::RegisterStreams(MiniRtcPeerPtr* peer, size_t displays) {
 std::filesystem::path GuiRuntime::LanDirectory() const {
 #ifdef _WIN32
   if (unattended_host_) return SharedHostIdentity::LanDirectory();
-  if (managed_host_frontend_) {
+  if (shared_identity_ && !unattended_host_) {
     const auto shared = SharedHostIdentity::LanDirectory();
     if (!shared.empty() && std::filesystem::exists(shared / "identity.json")) return shared;
   }
@@ -69,11 +69,18 @@ bool GuiRuntime::PrepareUnattendedLan() {
 #endif
 
 void GuiRuntime::InitializeLan() {
+  lan_waiting_for_time_ = false;
   if (stopping_ || lan_ || !config_center_->IsIpDirectEnabled()) return;
 #if defined(__linux__) && !defined(__OHOS__)
   if (HeadlessConsole::Instance().active()) return;
 #endif
   lan_error_.clear();
+  // In dual mode, wait for the same sample as ID registration before loading
+  // or creating a certificate. The unattended host retries on its own loop.
+  if (!UpdateNetworkTime()) {
+    lan_waiting_for_time_ = !unattended_host_;
+    return;
+  }
   lan::SessionManager::Hooks hooks;
   hooks.diagnostic = [](const std::string& line) {
     LOG_INFO("LAN dial {}", line);
@@ -94,17 +101,17 @@ void GuiRuntime::InitializeLan() {
 #endif
     const auto codec = config_center_->GetPreferredVideoCodec();
     params.enable_srtp = true;
-    params.turn_mode = MiniRtcTurnMode::MiniRtcTurnDisabled;
+    params.turn_mode = MiniRtcTurnDisabled;
     params.direct_start_bitrate_bps = config_center_->GetDirectStartBitrateBps();
     params.relay_start_bitrate_bps = config_center_->GetRelayStartBitrateBps();
     params.disable_receiver_padding_probing =
         config_center_->IsReceiverPaddingProbingDisabled();
     params.desktop_encoding_mode = config_center_->GetDesktopEncodingMode();
-    params.video_content_type = MiniRtcVideoContentType::ScreenContent;
-    params.video_quality = MiniRtcVideoQuality::MiniRtcVideoQualityHigh;
+    params.video_content_type = MiniRtcVideoContentTypeScreenContent;
+    params.video_quality = MiniRtcVideoQualityHigh;
     params.video_frame_rate = 60;
     params.video_degradation_preference =
-        MiniRtcVideoDegradationPreference::MaintainResolution;
+        MiniRtcVideoDegradationPreferenceMaintainResolution;
     params.on_receive_audio_buffer = PeerEventHandler::OnReceiveAudioBuffer;
     params.on_receive_data_buffer = PeerEventHandler::OnReceiveDataBuffer;
     params.on_connection_status = PeerEventHandler::OnConnectionStatus;
@@ -120,10 +127,8 @@ void GuiRuntime::InitializeLan() {
       params.on_receive_video_frame = PeerEventHandler::OnReceiveVideoBuffer;
       auto props = FindRemoteSession(session->key);
       if (!props) throw std::runtime_error("LAN session cancelled");
-      props->device_preference_key_ =
-          nlohmann::json::array({"lan", session->target.device_id}).dump();
-      props->clipboard_sync_enabled_ =
-          config_center_->IsDeviceClipboardSyncEnabled(props->device_preference_key_);
+      InitializeViewerPreferences(*props,
+          nlohmann::json::array({"lan", session->target.device_id}).dump());
       props->peer_events_ = events;
       props->local_id_ = session->local_id;
     }
@@ -132,7 +137,7 @@ void GuiRuntime::InitializeLan() {
       result.callback_owner = events;
       result.drain_callbacks = [events] { events->Deactivate(); };
       result.peer = MiniRtcCreatePeerWithVideoCodec(&params, log_directory.c_str(), codec);
-      events->SetDirectPeer(result.peer);
+      events->BindPeer(result.peer);
       if (result.peer) {
         RegisterStreams(result.peer, displays);
         if (!session->incoming) MiniRtcAddAudioStream(result.peer, kMicrophoneStream);
@@ -160,7 +165,7 @@ void GuiRuntime::InitializeLan() {
     }
     auto events =
         std::static_pointer_cast<PeerEventHandler>(session->callback_owner);
-    events->ApplyConnectionStatus(MiniRtcConnectionStatus::MiniRtcConnectionConnected, session->key);
+    events->ApplyConnectionStatus(MiniRtcConnectionConnected, session->key);
     events->FlushEarlyData();
   };
   hooks.closed = [this](const std::shared_ptr<lan::Session>& session) {
@@ -173,7 +178,7 @@ void GuiRuntime::InitializeLan() {
     }
     if (events) {
       if (attached)
-        events->ApplyConnectionStatus(MiniRtcConnectionStatus::MiniRtcConnectionClosed, session->key);
+        events->ApplyConnectionStatus(MiniRtcConnectionClosed, session->key);
       events->StopAccepting();
       transfers_.Cancel(events.get());
     }
@@ -219,7 +224,7 @@ void GuiRuntime::ApplyLanSettings() {
 #ifdef _WIN32
   // First-time provisioning copied the current credentials. Switch the live
   // manager to their protected store without interrupting established LAN sessions.
-  if (managed_host_frontend_ && lan_ && lan_->identity().directory() != LanDirectory()) {
+  if (shared_identity_ && lan_ && lan_->identity().directory() != LanDirectory()) {
     try {
       lan::Identity machine(LanDirectory());
       machine.Load();
@@ -246,6 +251,9 @@ bool GuiRuntime::LanAvailable() const {
   return lan_ && !lan_stopping_ && !stopping_;
 }
 void GuiRuntime::TickLan() {
+  if (lan_waiting_for_time_ && (network_time_ == NetworkTimeStatus::Ready ||
+                                network_time_ == NetworkTimeStatus::System))
+    InitializeLan();
   if (lan_) lan_->Tick();
   TickKeyVault();
   if (lan_ && lan_stopping_ && lan_->Quiescent()) {
@@ -258,7 +266,7 @@ void GuiRuntime::TickLan() {
   }
 }
 void GuiRuntime::ConnectLan(const std::string& address, unsigned port,
-                            std::string password, bool remember_password, bool background) {
+                            std::string password, bool remember_password, RemoteSession::StartMode mode) {
   if (!LanAvailable() || (lan_connecting_ && !lan_connecting_->closing))
     return;
   // Remembered so TickKeyVault can re-fetch from KeyVault once when the
@@ -266,15 +274,10 @@ void GuiRuntime::ConnectLan(const std::string& address, unsigned port,
   lan_last_address_ = address;
   lan_last_port_ = port;
   lan_last_remember_ = remember_password;
-  lan_last_background_ = background;
+  lan_last_mode_ = mode;
   lan_last_endpoint_ = lan::FormatEndpoint(address, port);
   try {
-    auto props = std::make_shared<RemoteSession>();
-    props->wall_managed_ = background;
-    props->stream_window_open_ = !background;
-    props->control_mouse_ = !background;
-    props->enable_mouse_control_ = !background;
-    props->audio_capture_button_pressed_ = !background;
+    auto props = std::make_shared<RemoteSession>(mode);
     props->used_temporary_password_ = !TemporaryPassword::Normalize(password).empty();
     props->remember_password_ = remember_password && !props->used_temporary_password_;
     if (remember_password && lan::ValidPassword(password))
@@ -289,13 +292,13 @@ void GuiRuntime::ConnectLan(const std::string& address, unsigned port,
     props->history_password_revision_ = thumbnail_->PasswordRevision(props->lan_record_id_);
     props->lan_session_ = session;
     props->remote_id_ = session->key;
-    props->connection_status_ = MiniRtcConnectionStatus::MiniRtcConnectionConnecting;
+    props->connection_status_ = MiniRtcConnectionConnecting;
     props->connection_auth_.Complete();
     {
       std::unique_lock lock(remote_sessions_mutex_);
       remote_sessions_[session->key] = props;
     }
-    if (!background) {
+    if (!mode.background) {
       connection_dialog_target_ = session->key;
       show_connection_status_window_ = false;
     }
@@ -355,7 +358,7 @@ void GuiRuntime::TickKeyVault() {
     lan_keyvault_retry_endpoint_ = lan_last_endpoint_;
     LOG_INFO("KeyVault: the used password was rejected, requesting a fresh one from KeyVault");
     ConnectLanWithKeyVault(lan_last_address_, lan_last_port_,
-                           lan_last_remember_, lan_last_background_);
+                           lan_last_remember_, lan_last_mode_);
     return;
   }
   // Controller: finish a connection that waited for a KeyVault password.
@@ -374,11 +377,12 @@ void GuiRuntime::TickKeyVault() {
   }
   lan_error_.clear();
   ConnectLan(request.address, request.port, std::move(result->password.value),
-             request.remember, request.background);
+             request.remember, request.mode);
 }
 
 bool GuiRuntime::ConnectLanWithKeyVault(const std::string& address, unsigned port,
-                                        bool remember_password, bool background) {
+                                        bool remember_password,
+                                        RemoteSession::StartMode mode) {
   if (!keyvault_config_.enabled || !keyvault_config_.controller_fetch) return false;
   if (keyvault_connect_) return true;  // a lookup is already waiting
   KeyVaultConnect request;
@@ -387,7 +391,7 @@ bool GuiRuntime::ConnectLanWithKeyVault(const std::string& address, unsigned por
   request.address = address;
   request.port = port;
   request.remember = remember_password;
-  request.background = background;
+  request.mode = mode;
   keyvault_connect_ = std::move(request);
   lan_error_.clear();
   LOG_INFO("KeyVault: requesting the password of {}", lan::NormalizeAddress(address));
@@ -395,11 +399,12 @@ bool GuiRuntime::ConnectLanWithKeyVault(const std::string& address, unsigned por
 }
 
 bool GuiRuntime::ConnectLanKeyVaultEntry(const std::string& entry_id, const std::string& address,
-                                         unsigned port, bool remember_password, bool background) {
+                                         unsigned port, bool remember_password,
+                                         RemoteSession::StartMode mode) {
   if (!KeyVaultPickerEnabled()) return false;
   if (keyvault_connect_) return true;  // a lookup is already waiting
   if (entry_id.empty())
-    return ConnectLanWithKeyVault(address, port, remember_password, background);
+    return ConnectLanWithKeyVault(address, port, remember_password, mode);
   KeyVaultConnect request;
   request.fetch = std::make_unique<keyvault::PasswordFetch>(
       keyvault_config_, path_manager_->GetConfigPath(), address, entry_id);
@@ -407,7 +412,7 @@ bool GuiRuntime::ConnectLanKeyVaultEntry(const std::string& entry_id, const std:
   request.address = address;
   request.port = port;
   request.remember = remember_password;
-  request.background = background;
+  request.mode = mode;
   keyvault_connect_ = std::move(request);
   lan_error_.clear();
   LOG_INFO("KeyVault: requesting the password of the selected host {}", address);
@@ -447,11 +452,17 @@ void GuiRuntime::RefreshKeyVaultHosts() {
 
 std::shared_ptr<PeerEventHandler> GuiRuntime::ControllerEvents(
     const std::string& id) {
-  {
-    std::shared_lock lock(remote_sessions_mutex_);
-    auto it = lan_controllers_.find(id);
-    if (it != lan_controllers_.end()) return it->second.events;
-  }
+  std::shared_lock lock(remote_sessions_mutex_);
+  return ControllerEventsLocked(id);
+}
+std::shared_ptr<PeerEventHandler> GuiRuntime::ControllerEventsLocked(const std::string& id) {
+#ifdef _WIN32
+  if (auto it = endpoint_peers_.find(id); it != endpoint_peers_.end()) return it->second;
+#endif
+  auto it = lan_controllers_.find(id);
+  if (it != lan_controllers_.end()) return it->second.events;
+  // A LAN/IP session accepted by the persistent host service is mirrored to
+  // this frontend through peer_events_, also in IP-direct-only mode.
   if (id.rfind("lan/", 0) == 0 && !IsMirroredController(id)) return nullptr;
   return peer_events_;
 }
@@ -459,21 +470,16 @@ int GuiRuntime::WithController(
     const std::string& id,
     const std::function<int(MiniRtcPeerPtr*, const std::string&)>& operation,
     bool require_trusted) {
-  if (require_trusted && !TrustedControllerAllowed(id)) return -1;
-  const bool is_lan = id.rfind("lan/", 0) == 0;
-  const bool mirrored_lan = is_lan && IsMirroredController(id);
   std::shared_lock lock(remote_sessions_mutex_);
-  auto it = lan_controllers_.find(id);
-  if (it == lan_controllers_.end() && is_lan && !mirrored_lan) return -1;
-  auto events = it == lan_controllers_.end() ? peer_events_ : it->second.events;
-  MiniRtcPeerPtr* peer =
-      it == lan_controllers_.end() ? peer_ : it->second.session->peer;
-  if (!peer || !events) return -1;
+  auto events = ControllerEventsLocked(id);
+  MiniRtcPeerPtr* peer = events ? events->BoundPeer(peer_) : nullptr;
+  // Pass the id so a mirrored lan/... controller stays allowed in IP-only mode.
+  if (!peer || !events || !events->DataAllowed(id)) return -1;
   auto callback = events->EnterCallback();
   if (!callback) return -1;
   const auto wire_id = events->WireId(id);
   lock.unlock();
-  if (!events->DataAllowed(id)) return -1;
+  if (require_trusted && !TrustedControllerAllowed(id)) return -1;
   return operation(peer, wire_id);
 }
 int GuiRuntime::SendControllerData(const std::string& id, const char* data,
@@ -489,7 +495,7 @@ std::vector<std::string> GuiRuntime::ConnectedControllers(uint64_t* newest_epoch
   ids.reserve(connection_status_.size());
   if (newest_epoch) *newest_epoch = 0;
   for (const auto& [id, status] : connection_status_) {
-    if (status != MiniRtcConnectionStatus::MiniRtcConnectionConnected) continue;
+    if (status != MiniRtcConnectionConnected) continue;
     ids.push_back(id);
     if (newest_epoch) {
       const auto it = controller_connection_epochs_.find(id);
@@ -504,7 +510,7 @@ void GuiRuntime::BeginShutdown() {
   stopping_ = true;
   StopMicrophone();
 #ifdef _WIN32
-  session_microphone_defaults_.SetConnected(false);
+  session_microphone_defaults_.SetSharing(false);
 #endif
   shutdown_report_at_ =
       std::chrono::steady_clock::now() + std::chrono::seconds(5);

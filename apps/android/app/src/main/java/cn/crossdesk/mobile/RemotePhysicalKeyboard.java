@@ -1,5 +1,6 @@
 package cn.crossdesk.mobile;
 
+import android.os.Build;
 import android.view.InputDevice;
 import android.view.KeyCharacterMap;
 import android.view.KeyEvent;
@@ -18,6 +19,7 @@ final class RemotePhysicalKeyboard {
 
     private static final int TAB = 0x09, SHIFT = 0x10, CTRL = 0x11, ALT = 0x12, WIN = 0x5B;
     private static final int SCAN_ESC = 1; // Linux input-event-codes.h: KEY_ESC
+    private static final int SCAN_BACK = 158; // Linux KEY_BACK
     private final Sender sender;
     private final Consumer<String> commit;
     private final Map<Integer, Integer> accents = new HashMap<>();
@@ -36,6 +38,12 @@ final class RemotePhysicalKeyboard {
 
     boolean hasShortcutModifier() { return held.contains(CTRL) || held.contains(ALT) || held.contains(WIN); }
     boolean isHeld(int code) { return held.contains(code); }
+
+    // Keep repeats and key-up local even if the shortcut's modifiers go up first.
+    void consumeLocally(KeyEvent event) {
+        up(event.getDeviceId(), event.getKeyCode());
+        presses.put(identity(event.getDeviceId(), event.getKeyCode()), new Press(0, true, false));
+    }
 
     boolean down(KeyEvent event, boolean hardware, boolean layoutText, boolean windowsHost,
                  IntPredicate forwardNewPress) {
@@ -163,10 +171,17 @@ final class RemotePhysicalKeyboard {
         return press != null && press.hardware && press.code == ALT;
     }
 
-    // A compatibility layer can preserve the physical scan code but lose the device ID.
     static boolean isEscBack(KeyEvent event) {
-        return event.getKeyCode() == KeyEvent.KEYCODE_BACK && event.getScanCode() == SCAN_ESC &&
-                event.isFromSource(InputDevice.SOURCE_KEYBOARD) && (event.getFlags() & KeyEvent.FLAG_SOFT_KEYBOARD) == 0;
+        if (event.getKeyCode() != KeyEvent.KEYCODE_BACK || !event.isFromSource(InputDevice.SOURCE_KEYBOARD)
+                || (event.getFlags() & KeyEvent.FLAG_SOFT_KEYBOARD) != 0) return false;
+        // A compatibility layer can preserve KEY_ESC even if it loses the device ID.
+        if (event.getScanCode() == SCAN_ESC) return true;
+        // The Honor GT2 Pro smart keyboard reports Esc as Linux KEY_BACK on this tablet.
+        if (event.getScanCode() != SCAN_BACK || !"CHG-W60".equals(Build.MODEL)
+                || (event.getFlags() & KeyEvent.FLAG_VIRTUAL_HARD_KEY) != 0) return false;
+        InputDevice device = event.getDevice();
+        return device != null && !device.isVirtual()
+                && device.getKeyboardType() == InputDevice.KEYBOARD_TYPE_ALPHABETIC;
     }
 
     private static boolean modifier(int code) {

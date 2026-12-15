@@ -1,3 +1,4 @@
+#include "device_registration.h"
 #include "application/gui_application.h"
 
 #include <Windows.h>
@@ -64,6 +65,7 @@ int GuiApplication::RunUnattended(void* stop_event, UnattendedPower& power) {
     HandleSessionCleanup();
     HandlePasswordChangeResult();
     HandleCredentialRecovery();
+    TickServerSwitch();
     TickLocalHost();
     const auto now = GetTickCount64();
     if (now >= next_lan_check) {
@@ -73,7 +75,8 @@ int GuiApplication::RunUnattended(void* stop_event, UnattendedPower& power) {
         lan_stopping_ = true;
         lan_->Stop();
       } else if (enabled && !lan_stopping_) {
-        const bool accept = !local_gui_ready_ && !SharedHostIdentity::GuiPresent();
+        const bool accept = !local_gui_ready_ && !SharedHostIdentity::GuiPresent() &&
+                            !UpdateMaintenanceActive();
         try {
           if (accept && !lan_ && std::filesystem::exists(LanDirectory() / "identity.json"))
             InitializeLan();
@@ -84,14 +87,17 @@ int GuiApplication::RunUnattended(void* stop_event, UnattendedPower& power) {
       }
     }
     TickLan();
-    if (IdConnectionsAllowed() && !peer_ && now >= next_peer_attempt) {
+    if (IdConnectionsAllowed() && !HasRegistration() && now >= next_peer_attempt) {
       next_peer_attempt = now + 3000;
       if (CreateConnectionPeer() != 0) CloseConnectionPeer();
     }
-    if (power.ConsumeResume() && peer_ && IdConnectionsAllowed() &&
-        !peer_events_->Login().IdentityRejected()) {
-      signal_retry_at_ = {};
-      MiniRtcResumeSignal(peer_);
+    if (power.ConsumeResume()) {
+      devices_.OnSystemResume();
+      if (HasRegistration() && IdConnectionsAllowed() &&
+          !peer_events_->Login().IdentityRejected()) {
+        signal_retry_at_ = {};
+        registration_.load()->Resume();
+      }
     }
     TickSignalReconnect();
     TickControllerTrust();

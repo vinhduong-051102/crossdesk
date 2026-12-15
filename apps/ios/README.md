@@ -16,17 +16,33 @@ remain available. The native archive excludes GUPnP and its HTTP/XML dependencie
 
 ## Touch controls for games
 
-Open **Game mode** in the floating session menu. The stick defaults to WASD and supports diagonals. Action buttons can bind to keyboard keys or mouse buttons and default to LMB, RMB, Space and R. On a Windows, macOS or Linux host advertising relative mouse input, swipe open space to turn or drag while holding LMB or RMB to turn as you fire or aim. Older hosts and HarmonyOS PCs can also use the stick and action buttons. Mouse buttons then click at the controller’s current pointer position.
+Open **Game mode** in the floating session menu. The first time you play, **Blank layout** leaves the screen clear of game controls. Game mode remembers your last layout.
+
+Tap **Virtual mouse** in the floating menu. In game mode, the pointer always moves with the panel when you drag its top strip. Swipe open space to turn as usual. The panel hides while you edit game controls. Game mode starts with the panel hidden and remembers its visibility separately.
+
+To use the **WASD** preset, tap **Edit game controls** in the floating menu, then tap the layout name in the toolbar and choose **WASD**. This preset includes a stick that supports diagonal movement and four buttons for LMB, RMB, Space and R.
+
+On a Windows, macOS or Linux host advertising relative mouse input, swipe open space to turn or drag while holding LMB or RMB to turn as you fire or aim. Older hosts and HarmonyOS PCs can also use the stick and action buttons. Mouse buttons then click at the controller’s current pointer position.
 
 On a host that supports touch input, tap a waypoint outside the controls in **Game mode**, even while holding the stick. Swipe open space to turn. To drag the map or pinch to zoom, also turn on **Native touch**. The game then handles gestures outside the controls, and you can drag LMB or RMB to turn on hosts with relative mouse input.
 
-In the floating menu, tap **Edit game controls** next to **Exit game mode**. Tap a button or the stick to select it. A yellow outline and percentage mark the selection. Drag it to move it, or pinch with two fingers to resize from 50% to 300%. Lift either finger to save. Tap the selected control again to change its bindings, enter a precise size or remove an action button. Each profile remembers the size of each control. Use **+** to add keyboard or mouse buttons. Tap the checkmark to finish editing and resume play. The **Layout profiles** menu lets you duplicate, name and switch profiles. The device saves up to 12 profiles with up to 12 action buttons each.
+Use **Edit game controls** to customize the layout for each game.
+
+- Tap **+** to add a directional stick, a keyboard key or a mouse button. Each layout supports one stick and any number of action buttons.
+- Tap a control to select it. A yellow outline and percentage mark the selection. Drag it anywhere on the screen, including the top edge, or pinch to resize it from 50% to 300%. Lift either finger to save.
+- Tap the selected control again to change its bindings, enter a precise size or delete it. Adding the stick back to the same layout restores its position, size and bindings.
+- Tap the layout name to open **Layout profiles**. You can duplicate, rename and switch between up to 12 profiles on this device.
+- If the toolbar covers a control, tap the up and down arrows to move it to the other edge. Tap the checkmark to resume play.
 
 ## Trusted device authentication
 
 Open **Settings → This device’s pairing info** to view the fingerprint and copy the public pairing information. Import it under **Manage trusted devices → Add a trusted device** on the controlled desktop and compare fingerprints. Once trusted, this iPhone or iPad can connect with **Only allow trusted devices** enabled. The connection password is still required.
 
 The controller responds to the shared Ed25519 challenge protocol. Its signing seed is stored in a separate, non-synchronizing, device-only Keychain item, never in caches, logs or the exported pairing information. Restarting, clearing caches and changing signaling servers or login IDs preserve the same key. An unavailable, corrupt or unexpectedly missing identity fails initialization instead of silently generating a replacement. A new installation on another device needs its own pairing.
+
+## Unlock Windows when connecting
+
+Select **Remember password** for the connection. When the remote Windows desktop is locked, enter the Windows account password and select **Sign in automatically next time**. After Windows accepts it, the app saves the password in a separate device-only Keychain item. Future foreground connections can unlock the same device and account automatically. [PIN, passwordless accounts and removal](../../docs/USER_GUIDE_EN.md#unlock-windows-when-connecting)
 
 ## Remote privacy screen
 
@@ -291,19 +307,34 @@ Resizing preserves the connection fields and active session. iPhone retains its
 portrait home screen and two-column recent-connection grid.
 
 On iPhone, connecting hides the status bar and lets the Home indicator fade.
-Leaving the session restores the system bars.
+When an iPad session window fills its display, CrossDesk asks iPadOS to hide
+the status bar and Home indicator. Video and touch input use the full display,
+while floating controls stay inside the safe area. The video keeps its aspect
+ratio, so black bars can remain if the remote desktop has a different shape.
+Resizing to a smaller window restores the windowed layout. When you maximize
+the window again, iPadOS may overlay the status bar on the video. Leaving the
+session restores the system bars.
 
-On iPhone, **Auto-rotate screen** follows the phone’s orientation by default.
-Turn it off to keep the session in landscape. Change it from the session control
-menu or from Settings → Session settings → Screen orientation. Both use the
-selected device’s preferences when enabled and the global defaults otherwise.
-Leaving a session restores portrait. iPad keeps its system orientation.
+On iPhone, **Auto-rotate screen** is on by default and follows the system
+rotation setting. Turn it off in the session menu to lock the current
+orientation, including portrait. You can also lock portrait before connecting
+in Settings → Session settings → Screen orientation. Reconnecting restores
+the saved orientation for the selected device or the global default if
+device-specific settings are off. Leaving a session restores portrait.
+iPad keeps its system orientation.
 
 ## External keyboard and mouse
 
 With the remote desktop visible, use an attached keyboard directly. Key presses,
 releases and shortcuts go to the remote computer. Open the system keyboard panel
 to use the iPad or iPhone input method for text composition.
+
+When controlling Windows or Linux, turn on **Swap Ctrl and Cmd** in the
+floating menu to send Command as Ctrl and Control as Win or Super. For example,
+Command+C sends Ctrl+C. The switch is off by default and affects only external
+keyboards. CrossDesk saves it in the active device profile or in the global
+preferences if the device has no profile.
+
 The mouse or trackpad targets the point under the iPad pointer in either touch
 mode. It supports left, right and middle button drags and scrolling on both axes. Losing focus releases held inputs.
 
@@ -379,7 +410,7 @@ sent; text is limited to 16 KiB and deletions to 16,384 characters per update.
 Hosts without this capability retain ASCII key input. Unsupported input is
 rejected with an explanation and is not queued for later replay. For hosts
 without text input support on an ordinary desktop, send text with
-**剪贴板** in the remote session menu, then use the computer keyboard's paste
+**Clipboard** in the remote session menu, load the text and tap **Send text**, then use the computer keyboard's paste
 shortcut.
 
 This development build forwards complete UTF-8 commits through the Windows
@@ -593,17 +624,20 @@ restores the centered view.
 ## Touch controls and device validation
 
 By default, the 140 × 68 pt virtual mouse appears in the lower-right corner when the first
-remote frame arrives. Drag its top strip to reposition the panel. Enable **Virtual mouse buttons follow the pointer**
-in Mouse control to move the pointer and panel together when dragging the strip. In relative mode, tapping the remote view clicks at the arrow tip.
+remote frame arrives. Drag its top strip to reposition the panel. In relative mode, tapping the remote view clicks at the arrow tip.
 A two-finger tap right-clicks at the current pointer in relative mode, or at the
 center of the tap in absolute mode. In absolute mode, a one-finger tap clicks at the touched location.
-Hold one finger still and lift to right-click there. To drag, hold and then move the finger before lifting. The virtual
-left button always clicks at the arrow tip. The right button right-clicks there. With button following and automatic panning enabled,
-the zoomed-in desktop pans at the screen edges to keep the buttons within reach.
-Settings and the floating menu share the virtual mouse visibility preference.
+In either mouse mode, tap to left-click, tap twice to double-click, and slide one finger to move the pointer. To drag a file, hold one finger on it, move it, then lift to drop. Tap with two fingers or use the virtual right button to right-click. The virtual
+left button always clicks at the arrow tip. The right button right-clicks there. Enable **Pin the virtual mouse pointer** in Mouse control to place the buttons toward the lower right with space beneath them. The desktop opens centered, and the arrow points at the desktop just above the panel near its left edge.
+Drag the desktop with one finger to bring the target under the arrow.
+To keep the buttons near the moving pointer, tap **Follow pointer** next to **Pin pointer**.
+Drag the top strip to move the buttons and pointer together. The pointer stays above the
+panel near its left edge. Keep dragging at the screen edge or keyboard to pan the desktop,
+even at 1×. The modes are mutually exclusive. Turn both off to restore the manually positioned panel.
+Outside game mode, Settings and the floating menu share the virtual mouse visibility preference.
 The app remembers your choice across connections and restarts. Showing the bar
 again in the same session restores its position. The bar overlays
-the video without resizing it and avoids the computer keyboard. Hold either mouse
+the video without resizing it and avoids the computer keyboard. Hold the left or right mouse
 button and drag the same finger, including beyond the key bounds, to drag at the
 remote cursor; lifting the finger releases that button. Moving another finger on
 the video while holding a button also works. The flat split design has unlabelled
@@ -611,6 +645,8 @@ left/right paddles and an 18 × 30 pt wheel face, separated by clear gutters;
 all three touch targets remain 44 × 44 pt. There are no shadows, bevels or press
 displacement: pressing changes only the face color. Uniform horizontal wheel
 treads cycle vertically with the finger and stop when it lifts.
+Tap the wheel to middle-click. To drag with the middle button, hold the wheel still
+for about 350 ms, then slide your finger. Lift to release.
 Swipe the wheel up/down, including beyond its bounds, to scroll at any zoom
 level. Check both pointer modes, button cancellation, display changes, rotation,
 and backgrounding on a device; each must leave remote buttons released.
@@ -632,18 +668,18 @@ a data-channel problem:
 2. **Audio:** play continuous sound on the remote computer, then toggle the
    speaker button. Audio is Opus-decoded by MiniRTC and played as 48 kHz mono
    16-bit PCM through `AVAudioEngine`.
-3. **Clipboard:** copy a short text value on the remote desktop, then paste it
-   into a text field on the phone to verify reception. Text is limited to
-   128 KiB. Tap **剪贴板** in the floating menu to send local clipboard text,
-   then paste it on the remote desktop. Empty or oversized text displays a hint.
+3. **Clipboard.** Open **Clipboard** in the floating menu and enable **Auto-sync clipboard text both ways** for this session. Copy text in another app, return to CrossDesk, allow pasting if prompted and paste on the remote computer. Copy there while CrossDesk is active to paste in a local app. Sync starts with the next copy and turns off in **View only** or on disconnect. For manual transfer, type text or tap **Paste from this device**, then **Send text**. Focus the destination and tap **Paste to remote**. Tap **Copy to this device** to use received text locally. Each transfer supports up to 128 KiB of UTF-8 text.
 4. **Displays:** open the display menu, switch every listed monitor, and check
    that the selected monitor appears and the displayed resolution updates
    after a new key frame.
-5. **Files:** choose **发送文件** (Send file) from the floating menu to pick a
-   small file, then send a file back
-   from the desktop. Progress is ACK-driven. Received files are stored in the
-   app's `Documents/Received` directory and can be exported with the share
-   button beside the transfer status or Finder's Files tab.
+5. Open **File transfers** in the floating menu on iPhone or iPad.
+   Choose **Remote files** to browse the computer’s home folder or drives,
+   select up to 256 files from one folder, and tap **Download**. Choose
+   **Send file** to queue local documents. The transfer list shows progress
+   for each file and lets you retry failed sends. The queue continues after
+   a failure. Send two files with the same name back
+   from the desktop and verify that both appear in `Documents/Received`
+   under distinct names. Each entry can be saved or shared separately.
 6. **Ctrl+Alt+Del:** when connected to Windows, open the remote keyboard and
    select **More → System → Security options**. This sends the command when the
    remote Windows service is available. If the service is unavailable, the

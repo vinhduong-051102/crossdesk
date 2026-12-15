@@ -141,7 +141,7 @@ void TestReceiveRejectedAndSendProtocol() {
   Check(packets.size() == 1, "send-request-one-packet");
 
   // Valid single-chunk kText frame decodes cleanly with rejected == false.
-  auto decoded = channels.Receive(remote, packets[0], 1, 1);
+  auto decoded = channels.Receive(remote, packets[0], 1, 1, crossdesk::ClipboardTextChannels::LocalVersion{});
   Check(!decoded.rejected && decoded.request == 7 && decoded.text == "hello-crossdesk",
         "receive-valid-framed-text");
 
@@ -149,14 +149,14 @@ void TestReceiveRejectedAndSendProtocol() {
   std::string oversized =
       crossdesk::web_clipboard::Frame(crossdesk::web_clipboard::kText, 42, 100, 0);
   oversized.resize(crossdesk::kMaxClipboardBytes + 1, 'a');
-  auto rej_oversized = channels.Receive(remote, oversized, 1, 1);
+  auto rej_oversized = channels.Receive(remote, oversized, 1, 1, crossdesk::ClipboardTextChannels::LocalVersion{});
   Check(rej_oversized.rejected && rej_oversized.request == 42 && rej_oversized.text.empty(),
         "receive-oversized-ktext-rejected");
 
   // Invalid kText header (total == 0) returns rejected == true with request id.
   const std::string invalid_total =
       crossdesk::web_clipboard::Frame(crossdesk::web_clipboard::kText, 43, 0, 0) + "abc";
-  auto rej_zero_total = channels.Receive(remote, invalid_total, 1, 1);
+  auto rej_zero_total = channels.Receive(remote, invalid_total, 1, 1, crossdesk::ClipboardTextChannels::LocalVersion{});
   Check(rej_zero_total.rejected && rej_zero_total.request == 43,
         "receive-zero-total-ktext-rejected");
 
@@ -164,18 +164,18 @@ void TestReceiveRejectedAndSendProtocol() {
   std::string embedded_nul =
       crossdesk::web_clipboard::Frame(crossdesk::web_clipboard::kText, 44, 4, 0);
   embedded_nul.append("a\0bc", 4);
-  auto rej_nul = channels.Receive(remote, embedded_nul, 1, 1);
+  auto rej_nul = channels.Receive(remote, embedded_nul, 1, 1, crossdesk::ClipboardTextChannels::LocalVersion{});
   Check(rej_nul.rejected && rej_nul.request == 44, "receive-nul-ktext-rejected");
 
   // Valid intermediate multi-chunk frame: still_assembling -> text empty, rejected == false.
   std::string first_chunk =
       crossdesk::web_clipboard::Frame(crossdesk::web_clipboard::kText, 45, 10, 0) + "12345";
-  auto mid = channels.Receive(remote, first_chunk, 1, 1);
+  auto mid = channels.Receive(remote, first_chunk, 1, 1, crossdesk::ClipboardTextChannels::LocalVersion{});
   Check(!mid.rejected && mid.text.empty() && mid.request == 45,
         "receive-intermediate-chunk-not-rejected");
   std::string second_chunk =
       crossdesk::web_clipboard::Frame(crossdesk::web_clipboard::kText, 45, 10, 5) + "67890";
-  auto done = channels.Receive(remote, second_chunk, 1, 1);
+  auto done = channels.Receive(remote, second_chunk, 1, 1, crossdesk::ClipboardTextChannels::LocalVersion{});
   Check(!done.rejected && done.text == "1234567890" && done.request == 45,
         "receive-second-chunk-reassembled");
 }
@@ -192,25 +192,31 @@ void TestMirroredLanRoutingContract(const std::filesystem::path& repo_root) {
       ReadFile(repo_root / "apps/desktop/src/gui/runtime/privacy_runtime.cpp");
   const std::string peer_handler =
       ReadFile(repo_root / "apps/desktop/src/gui/runtime/peer_event_handler.cpp");
+  const std::string gui_runtime =
+      ReadFile(repo_root / "apps/desktop/src/gui/runtime/gui_runtime.cpp");
+
+  // Frontend sends to a service-mirrored lan/ session must use the local-host relay.
+  ExpectContains("gui_runtime.cpp", gui_runtime,
+                 "return UsesHostMirror(id) || IsMirroredController(id);");
 
   ExpectContains("local_host_application.cpp", local_host,
                  "const bool is_lan = id.rfind(\"lan/\", 0) == 0;");
   ExpectContains("local_host_application.cpp", local_host,
-                 "if ((!is_lan && config_center_->IsIpDirectOnly())");
+                 "if ((!is_lan && (!UsesHostMirror(id) || config_center_->IsIpDirectOnly()))");
   ExpectContains("local_host_application.cpp", local_host,
                  "if (lan_controllers_.contains(id)) return false;");
 
   ExpectContains("lan_runtime.cpp", lan_runtime,
                  "if (id.rfind(\"lan/\", 0) == 0 && !IsMirroredController(id)) return nullptr;");
   ExpectContains("lan_runtime.cpp", lan_runtime,
-                 "const bool mirrored_lan = is_lan && IsMirroredController(id);");
+                 "if (require_trusted && !TrustedControllerAllowed(id)) return -1;");
   ExpectContains("lan_runtime.cpp", lan_runtime,
-                 "if (!events->DataAllowed(id)) return -1;");
+                 "if (!peer || !events || !events->DataAllowed(id)) return -1;");
 
   ExpectContains("device_trust_runtime.cpp", trust_runtime,
                  "if (IsMirroredController(id)) return true;");
   ExpectContains("device_trust_runtime.cpp", trust_runtime,
-                 "if (id.rfind(\"lan/\", 0) != 0) return false;");
+                 "if (UsesHostMirror(id) || IsMirroredController(id)) return TrustedControllerAllowed(id);");
 
   ExpectContains("privacy_runtime.cpp", privacy_runtime,
                  "if (!events || !events->DataAllowed(remote_id)) return false;");
@@ -239,7 +245,7 @@ void TestPasteUnblockAndLinuxEchoContract(const std::filesystem::path& repo_root
   ExpectContains("keyboard_controller.cpp", keyboard_ctrl,
                  "session->peer_events_->ClipboardText().ClearWrite(session->remote_id_, receipt->id);");
   ExpectContains("keyboard_controller.cpp", keyboard_ctrl,
-                 "std::chrono::milliseconds(2000)");
+                 "ClipboardTextChannels::kWriteTimeout + std::chrono::milliseconds(500)");
 
   ExpectContains("clipboard_controller.cpp", clipboard_ctrl,
                  "reply(framed_request, false);");
@@ -248,7 +254,7 @@ void TestPasteUnblockAndLinuxEchoContract(const std::filesystem::path& repo_root
   ExpectContains("clipboard_controller.cpp", clipboard_ctrl,
                  "change == 0 && now < local_write_suppress_until_;");
   ExpectContains("clipboard_controller.cpp", clipboard_ctrl,
-                 "!suppress_local_echo && text_notice_revision_ == clipboard_revision_.load()");
+                 "!suppress_local_echo && failed_text_revision_ == clipboard_revision_.load()");
   ExpectContains("clipboard_controller.cpp", clipboard_ctrl,
                  "SDL_ClearError();");
 

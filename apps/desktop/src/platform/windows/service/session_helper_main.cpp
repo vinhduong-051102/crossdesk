@@ -1229,6 +1229,18 @@ std::vector<INPUT> BuildMouseInputs(const SecureMouseRequest& request) {
       action_input.mi.dwFlags = MOUSEEVENTF_HWHEEL;
       action_input.mi.mouseData = static_cast<DWORD>(request.wheel) * WHEEL_DELTA;
       break;
+    case crossdesk::kServiceBackDown:
+    case crossdesk::kServiceBackUp:
+    case crossdesk::kServiceForwardDown:
+    case crossdesk::kServiceForwardUp: {
+      const bool down = request.flag == crossdesk::kServiceBackDown ||
+                        request.flag == crossdesk::kServiceForwardDown;
+      const bool back = request.flag == crossdesk::kServiceBackDown ||
+                        request.flag == crossdesk::kServiceBackUp;
+      action_input.mi.dwFlags = down ? MOUSEEVENTF_XDOWN : MOUSEEVENTF_XUP;
+      action_input.mi.mouseData = back ? XBUTTON1 : XBUTTON2;
+      break;
+    }
     case crossdesk::kServicePreciseWheelVertical:
     case crossdesk::kServicePreciseWheelHorizontal:
       action_input.mi.dwFlags = request.flag == crossdesk::kServicePreciseWheelVertical
@@ -1907,9 +1919,9 @@ std::vector<uint8_t> HandleSecureInputHelperCommand(
     if (!inject_result.ok) {
       LOG_WARN(
           "Secure input helper input failed for key_code={}, is_down={}, "
-          "scan_code={}, extended={}, error='{}', stage='{}', target='{}', "
+          "extended={}, error='{}', stage='{}', target='{}', "
           "current='{}', code={}",
-          key_code, is_down, scan_code, extended, inject_result.error,
+          key_code, is_down, extended, inject_result.error,
           interactive_stage, inject_result.desktop.target_desktop,
           inject_result.desktop.current_desktop, inject_result.error_code);
       return BuildTextResponseBytes(BuildInputFailureJson(inject_result).dump());
@@ -1920,7 +1932,7 @@ std::vector<uint8_t> HandleSecureInputHelperCommand(
     json["injected"] = "keyboard";
     json["key_code"] = key_code;
     json["is_down"] = is_down;
-    json["scan_code"] = scan_code;
+    if (key_code != VK_PACKET) json["scan_code"] = scan_code;
     json["extended"] = extended;
     json["stage"] = interactive_stage;
     json["interactive_desktop"] = interactive_desktop;

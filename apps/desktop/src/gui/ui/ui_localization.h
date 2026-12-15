@@ -60,6 +60,10 @@ inline int ApplyMainWindowStrings(
     languages.push_back(Text(option.display_name));
   languages.push_back(Text(localization::Literal("跟随系统", language)));
   window->set_language_options(std::make_shared<slint::VectorModel<slint::SharedString>>(languages));
+  window->set_theme_options(std::make_shared<slint::VectorModel<slint::SharedString>>(
+      std::vector{Text(localization::Literal("跟随系统主题", language)),
+                  Text(localization::Literal("亮色", language)),
+                  Text(localization::Literal("暗色", language))}));
 #if defined(_WIN32) || defined(__APPLE__) || (defined(__linux__) && !defined(__OHOS__))
   std::vector<slint::SharedString> backends{
       Text(localization::Literal("自动", language)),
@@ -135,6 +139,7 @@ inline int ApplyMainWindowStrings(
 
   strings.set_local_desktop(Text(localization::local_desktop[language]));
   strings.set_remote_desktop(Text(localization::remote_desktop[language]));
+  strings.set_view_only(Text(localization::Literal("仅观看", language)));
   strings.set_recent_connections(
       Text(localization::recent_connections[language]));
   strings.set_local_id(Text(localization::local_id[language]));
@@ -165,6 +170,7 @@ inline int ApplyMainWindowStrings(
       Text(localization::confirm_delete_connection[language]));
   strings.set_language(Text(localization::language[language]));
   strings.set_codec(Text(localization::video_encode_format[language]));
+  strings.set_theme_mode(Text(localization::Literal("主题模式", language)));
   strings.set_slint_backend(Text(localization::slint_backend[language]));
   strings.set_slint_backend_hint(Text(localization::slint_backend_hint[language]));
   strings.set_desktop_rate_control(Text(localization::desktop_rate_control[language]));
@@ -176,6 +182,7 @@ inline int ApplyMainWindowStrings(
       Text(localization::pause_video_when_minimized[language]));
   strings.set_pause_video_when_minimized_hint(
       Text(localization::pause_video_when_minimized_hint[language]));
+  strings.set_roughtime(Text(localization::roughtime[language]));
   strings.set_force_relay(Text(localization::force_relay[language]));
   strings.set_proxy_credential_hint(Text(localization::proxy_credential_hint[language]));
   strings.set_proxy_host_pending(Text(localization::proxy_host_pending[language]));
@@ -190,24 +197,39 @@ inline int ApplyMainWindowStrings(
   strings.set_proxy_address(Text(localization::proxy_address[language]));
   strings.set_signaling_proxy_label(Text(localization::signaling_proxy[language]));
   strings.set_signaling_proxy_hint(Text(localization::signaling_proxy_hint[language]));
+  strings.set_signal_server_label(Text(localization::signal_server_label[language]));
+  strings.set_server_manage(Text(localization::server_manage[language]));
+  strings.set_server_name(Text(localization::server_name[language]));
+  strings.set_server_add(Text(localization::server_add[language]));
+  strings.set_server_remove(Text(localization::server_remove[language]));
+  strings.set_server_keep(Text(localization::server_keep[language]));
+  strings.set_server_reuse(Text(localization::server_reuse[language]));
   strings.set_self_hosted(
       Text(localization::self_hosted_server_config[language]));
   strings.set_autostart(Text(localization::enable_autostart[language]));
+#if defined(_WIN32) || defined(__APPLE__) || (defined(__linux__) && !defined(__OHOS__))
+  strings.set_keep_awake(Text(localization::keep_awake[language]));
+  strings.set_keep_awake_hint(Text(localization::keep_awake_hint[language]));
+  window->set_keep_awake_options(std::make_shared<slint::VectorModel<slint::SharedString>>(
+      std::vector{Text(localization::Literal("未开启", language)),
+                  Text(localization::Literal("仅接通电源时", language)),
+                  Text(localization::Literal("始终", language))}));
+#endif
   strings.set_daemon(Text(localization::enable_daemon[language]));
+  strings.set_auto_download_updates(Text(localization::auto_download_updates[language]));
+#ifdef _WIN32
+  strings.set_auto_download_updates_hint(Text(localization::windows_auto_download_updates_hint[language]));
+#else
+  strings.set_auto_download_updates_hint(Text(localization::auto_download_updates_hint[language]));
+#endif
+  strings.set_auto_install_updates(Text(localization::auto_install_updates[language]));
+  strings.set_auto_install_updates_hint(Text(localization::auto_install_updates_hint[language]));
   strings.set_save_remote_previews(Text(localization::save_remote_previews[language]));
   strings.set_unknown_platform(Text(localization::unknown_platform[language]));
   strings.set_privacy_local_unlock(Text(localization::privacy_local_unlock[language]));
   strings.set_auto_virtual_display(Text(localization::auto_virtual_display[language]));
   strings.set_immersive_fullscreen(Text(localization::immersive_fullscreen[language]));
   strings.set_immersive_fullscreen_hint(Text(localization::immersive_fullscreen_hint[language]));
-  strings.set_keyboard_settings(Text(localization::keyboard_settings[language]));
-#if defined(__APPLE__)
-  strings.set_swap_macos_ctrl_cmd(Text(localization::swap_remote_ctrl_cmd[language]));
-  strings.set_swap_macos_ctrl_cmd_hint(Text(localization::swap_remote_ctrl_cmd_hint[language]));
-#else
-  strings.set_swap_macos_ctrl_cmd(Text(localization::swap_macos_ctrl_cmd[language]));
-  strings.set_swap_macos_ctrl_cmd_hint(Text(localization::swap_macos_ctrl_cmd_hint[language]));
-#endif
 #if defined(_WIN32) || defined(__APPLE__)
   strings.set_privacy_mode(Text(localization::Literal("隐私屏模式", language)));
   std::vector<slint::SharedString> privacy_modes;
@@ -232,6 +254,8 @@ inline int ApplyMainWindowStrings(
       std::make_shared<slint::VectorModel<bool>>(std::move(privacy_modes_enabled)));
 #endif
   strings.set_mute_local_audio(Text(localization::mute_local_audio[language]));
+  strings.set_capture_all_audio_outputs(Text(localization::capture_all_audio_outputs[language]));
+  strings.set_capture_all_audio_outputs_hint(Text(localization::capture_all_audio_outputs_hint[language]));
   strings.set_privacy_on_connect(Text(localization::privacy_on_connect[language]));
   strings.set_lock_on_disconnect(Text(localization::lock_on_disconnect[language]));
   strings.set_keyvault_enable(Text(localization::keyvault_enable[language]));
@@ -284,6 +308,7 @@ inline int ApplyMainWindowStrings(
   strings.set_update_available(
       Text(localization::new_version_available[language]));
   strings.set_new_version(Text(localization::new_version[language]));
+  strings.set_install_new_version(Text(localization::install_new_version[language]));
   strings.set_check_for_updates(Text(localization::check_for_updates[language]));
   strings.set_checking_for_updates(
       Text(localization::checking_for_updates[language]));
@@ -379,6 +404,7 @@ inline int ApplyStreamWindowStrings(
   strings.set_privacy_enable(Text(localization::privacy_enable[language]));
   strings.set_privacy_disable(Text(localization::privacy_disable[language]));
   strings.set_view_only(Text(localization::Literal("仅观看", language)));
+  strings.set_view_only_notice(Text(localization::Literal("当前处于仅观看模式", language)));
   strings.set_enable_view_only(Text(localization::Literal("开启仅观看", language)));
   strings.set_send_shortcut(Text(localization::send_shortcut[language]));
   strings.set_resume_control(Text(localization::Literal("恢复控制", language)));
@@ -388,6 +414,8 @@ inline int ApplyStreamWindowStrings(
   strings.set_game_mode_exit_hint(Text(localization::Literal("按 Esc 退出游戏模式", language)));
   strings.set_mouse_sensitivity(Text(localization::mouse_sensitivity[language]));
   strings.set_wheel_sensitivity(Text(localization::wheel_sensitivity[language]));
+  strings.set_invert_wheel(Text(localization::invert_wheel[language]));
+  strings.set_global_keyboard_hook(Text(localization::Literal("转发系统快捷键（全局键盘钩子）", language)));
   strings.set_swap_macos_ctrl_cmd(Text(localization::stream_swap_ctrl_cmd[language]));
   strings.set_video_settings_unavailable(
       Text(localization::video_settings_unavailable[language]));
@@ -423,6 +451,7 @@ inline int ApplyStreamWindowStrings(
   strings.set_confirm_disconnect(
       Text(localization::stream_confirm_disconnect[language]));
   strings.set_automatic_lock_description(Text(localization::stream_automatic_lock[language]));
+  strings.set_lock_remote(Text(localization::lock_remote[language]));
   strings.set_lock_and_disconnect(Text(localization::stream_lock_and_disconnect[language]));
   strings.set_other_controllers(Text(localization::stream_other_controllers[language]));
   strings.set_requesting_lock(Text(localization::stream_requesting_lock[language]));

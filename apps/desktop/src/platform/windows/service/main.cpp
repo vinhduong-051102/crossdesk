@@ -5,6 +5,8 @@
 #include <string>
 
 #include "path_manager.h"
+#include "platform/single_instance.h"
+#include "platform/windows/autostart_task.h"
 #include "platform/windows/executable_path.h"
 #include "rd_log.h"
 #include "service_host.h"
@@ -19,16 +21,19 @@ void PrintUsage() {
       << "  --console    Run the service loop in console mode\n"
       << "  --install    Install the service for the current executable\n"
       << "  --uninstall  Remove the installed service\n"
+      << "  --autostart-uninstall  Remove login entries for the sibling CrossDesk.exe\n"
+      << "  --purge-local-data     Delete CrossDesk data after service removal\n"
       << "  --start      Start the installed service\n"
       << "  --stop       Stop the installed service\n"
       << "  --sas        Ask the service to send Secure Attention Sequence\n"
       << "  --ping       Ping the running service over named pipe IPC\n"
       << "  --status     Query runtime status over named pipe IPC\n"
       << "  --build-id   Print the build used by this executable\n"
+      << "  --verify-repair [build-id]   Check the service and any enabled unattended host\n"
       << "  --verify-upgrade [build-id]  Check the registered service and live unattended host\n";
 }
 
-std::string UpgradeVerificationError(const std::string& expected) {
+std::string ServiceVerificationError(const std::string& expected, bool repair) {
   const auto executable = crossdesk::platform::CurrentExecutablePath();
   DWORD start_type = SERVICE_DEMAND_START;
   if (expected != crossdesk::WindowsHostBuildId())
@@ -36,7 +41,13 @@ std::string UpgradeVerificationError(const std::string& expected) {
   if (crossdesk::QueryCrossDeskServiceRegistration(executable, nullptr, &start_type) !=
       crossdesk::ServiceRegistrationState::current)
     return "The service registration does not match this installation.";
-  if (start_type != SERVICE_AUTO_START || !crossdesk::IsUnattendedEnabled())
+  bool unattended = false;
+  if (!crossdesk::QueryUnattendedEnabled(unattended))
+    return "Cannot read the unattended boot startup setting.";
+  // A manual service is valid for an interactive installation. Upgrades
+  // must still prove that the previously enabled host came back online.
+  const bool service_only = repair && !unattended && start_type == SERVICE_DEMAND_START;
+  if (!service_only && (start_type != SERVICE_AUTO_START || !unattended))
     return "Unattended boot startup is not enabled for this installation.";
   // Allow the same initial device/capture startup window as the host watchdog.
   // A local heartbeat is enough, including on an offline or LAN-only machine.
@@ -53,6 +64,7 @@ std::string UpgradeVerificationError(const std::string& expected) {
         if (*service != expected) return "Unexpected running service build: " + service->dump();
         if (reply.value("registered_binary", nlohmann::json{}) != true)
           return "The running service belongs to a different or unavailable installation path.";
+        if (service_only) return {};
         service_replied = true;
         const auto host = reply.find("host");
         if (host != reply.end() && host->is_string() && *host != "") {
@@ -80,18 +92,53 @@ int main(int argc, char* argv[]) {
     std::cout << crossdesk::WindowsHostBuildId() << '\n';
     return 0;
   }
-  if (command == "--verify-upgrade" && (argc == 2 || argc == 3)) {
+  if ((command == "--verify-upgrade" || command == "--verify-repair") &&
+      (argc == 2 || argc == 3)) {
+    const bool repair = command == "--verify-repair";
     const auto expected = argc == 3 ? std::string(argv[2]) : crossdesk::WindowsHostBuildId();
-    const auto error = UpgradeVerificationError(expected);
+    const auto error = ServiceVerificationError(expected, repair);
     if (!error.empty()) {
       crossdesk::PathManager paths("CrossDesk");
       crossdesk::InitLogger(paths.GetLogPath(), "crossdesk-service-cli");
-      crossdesk::get_logger()->error("Service upgrade incomplete: {} Expected build: {}", error, expected);
+      crossdesk::get_logger()->error("Service {} incomplete: {} Expected build: {}",
+                                     repair ? "repair" : "upgrade", error, expected);
       std::cerr << error << '\n';
       return 1;
     }
-    std::cout << "Service and unattended host verified: " << expected << '\n';
+    std::cout << (repair ? "Service repair verified: " : "Service and unattended host verified: ")
+              << expected << '\n';
     return 0;
+  }
+  if (command == "--install") {
+    return crossdesk::RunServiceInstallCommand(crossdesk::platform::CurrentExecutablePath());
+  }
+  // The uninstaller must work without loading CrossDesk.exe or its UI runtime.
+  // Purge before constructing the host, which initializes the service log.
+  if (command == "--purge-local-data" && argc == 2) {
+    return crossdesk::RunServicePurgeCommand(/*include_app_data=*/true);
+  }
+  if (command == "--stop" || command == "--start" || command == "--uninstall" ||
+      (command == "--autostart-uninstall" && argc == 2)) {
+    crossdesk::platform::SingleInstanceGuard command_guard;
+    std::string error;
+    if (command_guard.TryAcquire(crossdesk::platform::InstanceRole::kServiceCli, error) !=
+        crossdesk::platform::InstanceResult::kAcquired) {
+      std::cerr << (error.empty() ? "Another service command is running" : error) << '\n';
+      return 1;
+    }
+    crossdesk::PathManager paths("CrossDesk");
+    if (command == "--autostart-uninstall") {
+      crossdesk::InitLogger(paths.GetLogPath(), "crossdesk-autostart-cli");
+      const auto gui = crossdesk::platform::SiblingExecutablePath(L"CrossDesk.exe");
+      return crossdesk::platform::RemoveInstalledAutostart("CrossDesk", gui.wstring()) ? 0 : 1;
+    }
+    crossdesk::InitLogger(paths.GetLogPath(), "crossdesk-service-cli");
+    bool success = false;
+    if (command == "--stop") success = crossdesk::StopCrossDeskService();
+    if (command == "--start") success = crossdesk::StartCrossDeskService();
+    if (command == "--uninstall") success = crossdesk::UninstallCrossDeskService();
+    std::cout << command.substr(2) << (success ? " ok" : " failed") << '\n';
+    return success ? 0 : 1;
   }
   crossdesk::CrossDeskServiceHost host;
   if (command == "--service") {
@@ -99,28 +146,6 @@ int main(int argc, char* argv[]) {
   }
   if (command == "--console") {
     return host.RunInConsole();
-  }
-  if (command == "--install") {
-    const auto executable_path = crossdesk::platform::CurrentExecutablePath();
-    bool success = !executable_path.empty() &&
-                   crossdesk::InstallCrossDeskService(executable_path);
-    std::cout << (success ? "install ok" : "install failed") << std::endl;
-    return success ? 0 : 1;
-  }
-  if (command == "--uninstall") {
-    bool success = crossdesk::UninstallCrossDeskService();
-    std::cout << (success ? "uninstall ok" : "uninstall failed") << std::endl;
-    return success ? 0 : 1;
-  }
-  if (command == "--start") {
-    bool success = crossdesk::StartCrossDeskService();
-    std::cout << (success ? "start ok" : "start failed") << std::endl;
-    return success ? 0 : 1;
-  }
-  if (command == "--stop") {
-    bool success = crossdesk::StopCrossDeskService();
-    std::cout << (success ? "stop ok" : "stop failed") << std::endl;
-    return success ? 0 : 1;
   }
   if (command == "--sas") {
     std::cout << crossdesk::QueryCrossDeskService("sas") << std::endl;

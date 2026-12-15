@@ -10,10 +10,15 @@ extension CGPoint {
 
 /// Shared by the video surface and the virtual buttons. Coordinates always
 /// use normalized desktop coordinates.
-final class RemoteMouseInput: ObservableObject {
-    static let desktopBounds = CGRect(x: 0, y: 0, width: 1, height: 1)
+@MainActor final class RemoteMouseInput: ObservableObject {
+    nonisolated static let desktopBounds = CGRect(x: 0, y: 0, width: 1, height: 1)
     private var virtualPointerBounds = desktopBounds
-    @Published var virtualPointer: CGPoint?
+    @Published private var placedVirtualPointer: CGPoint?
+    private var initialVirtualPointer: CGPoint?
+    var virtualPointer: CGPoint? {
+        get { touchSurface?.fixedPointerTarget ?? placedVirtualPointer ?? initialVirtualPointer }
+        set { placedVirtualPointer = newValue }
+    }
     @Published var showsHardwareCursor = false
     var send: ((Float, Float, Int, Int) -> Void)?
     weak var touchSurface: RemoteTouchSurface?
@@ -24,11 +29,11 @@ final class RemoteMouseInput: ObservableObject {
     private(set) var y: Float = 0.5
     private(set) var revision: UInt64 = 0
     private var gestureLeft = false
-    private var virtualLeft = false
-    private var virtualRight = false
+    enum Button: Int { case left = 1, right = 2, middle = 4 }
+    private var virtualButtons = 0
     private(set) var hardwareButtons: Int = 0
     private var buttons: Int {
-        hardwareButtons | (gestureLeft || virtualLeft ? 1 : 0) | (virtualRight ? 2 : 0)
+        hardwareButtons | virtualButtons | (gestureLeft ? 1 : 0)
     }
 
     private func sendChanges(from previous: Int) {
@@ -48,7 +53,7 @@ final class RemoteMouseInput: ObservableObject {
         sendChanges(from: previous)
     }
 
-    var hasVirtualButton: Bool { virtualLeft || virtualRight }
+    var hasVirtualButton: Bool { virtualButtons != 0 }
 
     func position(x: Float, y: Float) {
         self.x = min(max(x, 0), 1)
@@ -63,14 +68,21 @@ final class RemoteMouseInput: ObservableObject {
 
     func setVirtualPointerBounds(_ bounds: CGRect, initial: CGPoint) {
         virtualPointerBounds = bounds
-        let point = (virtualPointer ?? initial).clamped(to: bounds)
-        if virtualPointer != point { virtualPointer = point }
+        initialVirtualPointer = initial.clamped(to: bounds)
+        if let placedVirtualPointer {
+            let point = placedVirtualPointer.clamped(to: bounds)
+            if point != placedVirtualPointer { virtualPointer = point }
+        }
     }
 
     func moveVirtualPointer(by delta: CGSize, sendMove: Bool = true) {
-        guard let point = virtualPointer, viewportSize.width > 0, viewportSize.height > 0 else { return }
-        virtualPointer = CGPoint(x: point.x + delta.width / viewportSize.width,
-                                 y: point.y + delta.height / viewportSize.height).clamped(to: virtualPointerBounds)
+        if let surface = touchSurface, surface.fixedMousePointer {
+            surface.panFromFixedPointer(delta)
+        } else {
+            guard let point = virtualPointer, viewportSize.width > 0, viewportSize.height > 0 else { return }
+            virtualPointer = CGPoint(x: point.x + delta.width / viewportSize.width,
+                                     y: point.y + delta.height / viewportSize.height).clamped(to: virtualPointerBounds)
+        }
         aimVirtualPointer()
         if sendMove { emit(0) }
     }
@@ -82,15 +94,16 @@ final class RemoteMouseInput: ObservableObject {
         sendChanges(from: previous)
     }
 
-    func setVirtualButton(left: Bool, down: Bool) {
-        guard (left ? virtualLeft : virtualRight) != down else { return }
+    func setVirtualButton(_ button: Button, down: Bool) {
+        let bit = button.rawValue
+        guard (virtualButtons & bit != 0) != down else { return }
         if down {
             setGestureLeft(false)
             revision &+= 1
         }
         aimVirtualPointer()
         let previous = buttons
-        if left { virtualLeft = down } else { virtualRight = down }
+        if down { virtualButtons |= bit } else { virtualButtons &= ~bit }
         sendChanges(from: previous)
     }
 
@@ -110,8 +123,9 @@ final class RemoteMouseInput: ObservableObject {
     @MainActor func releaseAll() {
         setHardwareButtons(0)
         setGestureLeft(false)
-        setVirtualButton(left: true, down: false)
-        setVirtualButton(left: false, down: false)
+        setVirtualButton(.left, down: false)
+        setVirtualButton(.right, down: false)
+        setVirtualButton(.middle, down: false)
         revision &+= 1
         touchSurface?.cancelInput()
         didCancel?()

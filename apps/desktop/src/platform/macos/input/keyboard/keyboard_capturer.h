@@ -9,12 +9,13 @@
 
 #include <ApplicationServices/ApplicationServices.h>
 
+#include <functional>
 #include <unordered_map>
 
 #include "captured_key_press.h"
 #include "device_controller.h"
 #include "mac_fullscreen_shortcut.h"
-#include "macos_keyboard_modifier_state.h"
+#include "../macos_keyboard_modifier_state.h"
 
 namespace crossdesk {
 
@@ -27,9 +28,14 @@ class PlatformKeyboardCapturer final : public KeyboardCapturer {
   int Hook(OnKeyAction on_key_action, void* user_ptr) override;
   int Unhook() override;
   bool IsHookActive() const override {
-    return event_tap_ && CGEventTapIsEnabled(event_tap_) &&
-           (!release_source_ || CGEventTapIsEnabled(release_tap_));
+    return keys_.Enabled() && modifiers_.Enabled() &&
+           (!releases_.port || releases_.Enabled());
   }
+  bool HandleWindowKey(CGEventRef event);
+  void SetSystemKeyCallback(std::function<bool(MacSystemKey)> callback) {
+    on_system_key_ = std::move(callback);
+  }
+  bool CaptureSystemKey(CGKeyCode key, MacSystemKey action, CGEventRef event, bool down);
   bool SupportsTextInput() const override { return true; }
   int SendTextCommand(const std::string& text) override;
   int SendKeyboardCommand(int key_code, bool is_down,
@@ -44,7 +50,7 @@ class PlatformKeyboardCapturer final : public KeyboardCapturer {
   bool HasCapturedKey(CGKeyCode key) const { return presses_.count(key) != 0; }
   bool CaptureLayoutText(CGKeyCode key, CGEventRef event, bool down);
   void ObserveKeyRelease(CGKeyCode native, CGEventTimestamp time);
-  void ReleaseCapturedKeys(CGEventFlags flags);
+  void ReleaseCapturedKeys(CGEventFlags flags, CGEventTimestamp time);
   void ObserveModifierFlags(CGEventFlags flags, CGEventTimestamp time,
                             CGEventType type, int changing_key = -1);
 
@@ -57,11 +63,18 @@ class PlatformKeyboardCapturer final : public KeyboardCapturer {
   CGEventFlags ModifierSides(CGEventFlags flags) const;
   void SyncModifiers(CGEventFlags allowed_inferred);
 
-  CFMachPortRef event_tap_ = nullptr;
-  CFRunLoopSourceRef run_loop_source_ = nullptr;
-  CFMachPortRef release_tap_ = nullptr;
-  CFRunLoopSourceRef release_source_ = nullptr;
+  struct EventTap {
+    bool Install(CFMachPortRef tap);
+    bool Enabled() const { return port && CGEventTapIsEnabled(port); }
+    void Reset();
+
+    CFMachPortRef port = nullptr;
+    CFRunLoopSourceRef source = nullptr;
+  };
+  EventTap keys_, modifiers_, releases_;
+  CGEventTimestamp last_local_event_ = 0;
   std::unordered_map<CGKeyCode, KeyPress> presses_;
+  std::function<bool(MacSystemKey)> on_system_key_;
   MacFullscreenShortcut fullscreen_shortcut_;
   CFDataRef text_layout_ = nullptr;
   UInt32 dead_key_state_ = 0;

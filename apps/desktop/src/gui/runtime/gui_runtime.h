@@ -10,6 +10,7 @@
 #include <atomic>
 #include <functional>
 #include <cstdint>
+#include <condition_variable>
 #include <deque>
 #include <future>
 #include <memory>
@@ -39,6 +40,7 @@ namespace crossdesk::unlock { struct HostExchange; }
 #include "runtime/announcement_inbox.h"
 #include "runtime/peer_event_handler.h"
 #include "runtime/peer_transport.h"
+#include "runtime/roughtime.h"
 #include "runtime/privacy_session_policy.h"
 #include "runtime/trusted_devices.h"
 #ifdef __APPLE__
@@ -46,6 +48,7 @@ namespace crossdesk::unlock { struct HostExchange; }
 #endif
 #ifdef _WIN32
 #include "local_host_channel.h"
+#include "platform/windows/gui/application/id_session_router.h"
 #include "platform/windows/gui/runtime/session_microphone_defaults.h"
 #include "platform/windows/gui/runtime/vb_cable_setup.h"
 #include "platform/windows/input/locked_mouse_motion.h"
@@ -54,6 +57,10 @@ namespace crossdesk::unlock { struct HostExchange; }
 #endif
 
 namespace crossdesk {
+
+#ifdef _WIN32
+class DeviceRegistration;
+#endif
 
 // Shared GUI runtime. It owns subsystem controllers and cross-cutting session
 // state, but no window lifecycle, UI view, or transport callback methods.
@@ -74,13 +81,15 @@ class GuiRuntime : protected gui_detail::GuiState {
   bool ShutdownDrained();
   void RegisterStreams(MiniRtcPeerPtr* peer, size_t display_count);
   void ConnectLan(const std::string& address, unsigned port,
-                  std::string password, bool remember_password, bool background);
+                  std::string password, bool remember_password, RemoteSession::StartMode mode);
   int WithController(
       const std::string& id,
       const std::function<int(MiniRtcPeerPtr*, const std::string&)>& operation,
       bool require_trusted = true);
   int SendControllerData(const std::string& id, const char* data, size_t size,
                          const char* label);
+  // Caller holds remote_sessions_mutex_.
+  std::shared_ptr<PeerEventHandler> ControllerEventsLocked(const std::string& id);
   std::shared_ptr<PeerEventHandler> ControllerEvents(const std::string& id);
   std::vector<std::string> ConnectedControllers(uint64_t* newest_epoch = nullptr);
   std::unique_ptr<lan::SessionManager> lan_;
@@ -97,19 +106,21 @@ class GuiRuntime : protected gui_detail::GuiState {
     // the Ambiguous error when several logins share one address.
     std::string entry_id;
     unsigned port = 0;
-    bool remember = false, background = false;
+    bool remember = false;
+    RemoteSession::StartMode mode;
   };
   std::optional<KeyVaultConnect> keyvault_connect_;
   // Starts a KeyVault lookup for an empty password; ConnectLan follows when it
   // completes. Returns false if KeyVault lookups are disabled.
   bool ConnectLanWithKeyVault(const std::string& address, unsigned port,
-                              bool remember_password, bool background);
+                              bool remember_password, RemoteSession::StartMode mode);
   // Connects to the machine picked in the KeyVault device list: the password
   // is fetched by entry id. `address` is only used for the approval reason and
   // as a lookup fallback when entry_id is empty. Returns false when KeyVault
   // lookups are disabled or a lookup is already waiting.
   bool ConnectLanKeyVaultEntry(const std::string& entry_id, const std::string& address,
-                               unsigned port, bool remember_password, bool background);
+                               unsigned port, bool remember_password,
+                               RemoteSession::StartMode mode);
   // True while a KeyVault password lookup (or its connection) is in flight:
   // the UI shows the "waiting for KeyVault approval" state.
   bool KeyVaultFetchPending() const { return keyvault_connect_.has_value(); }
@@ -142,7 +153,8 @@ class GuiRuntime : protected gui_detail::GuiState {
   // endpoint, so a wrong KeyVault password cannot loop).
   std::string lan_last_endpoint_, lan_keyvault_retry_endpoint_, lan_last_address_;
   unsigned lan_last_port_ = 0;
-  bool lan_last_remember_ = false, lan_last_background_ = false;
+  bool lan_last_remember_ = false;
+  RemoteSession::StartMode lan_last_mode_;
 
   struct CloudInviteState {
     std::mutex mutex;
@@ -159,6 +171,7 @@ class GuiRuntime : protected gui_detail::GuiState {
   void ReceiveCloudInvite(const nlohmann::json& message);
   std::shared_ptr<lan::Session> lan_connecting_;
   bool lan_stopping_ = false;
+  bool lan_waiting_for_time_ = false;
   bool stopping_ = false;
   std::chrono::steady_clock::time_point shutdown_report_at_{};
   struct LanController {
@@ -169,9 +182,12 @@ class GuiRuntime : protected gui_detail::GuiState {
   // before releasing that lock, so removal cannot race a raw Peer use.
   std::map<std::string, LanController> lan_controllers_;
   std::string DiagnosticDirectory() const;
+  std::atomic<uint64_t> registration_generation_{0};
+  std::atomic<bool> server_switching_{false};
+  void HideDeviceIdentity();
   int CreateConnectionPeer();
   // Called only on the owning GUI/host thread. A managed frontend may keep
-  // its local IPC proxy but must not start independent ID viewer peers.
+  // its registered host proxy while the network policy drains its ID peers.
   bool IdConnectionsAllowed() const;
   struct IdPeerClose {
     std::string transmission_id;
@@ -180,6 +196,7 @@ class GuiRuntime : protected gui_detail::GuiState {
     std::shared_future<void> completion;
   };
   std::vector<IdPeerClose> id_peer_closes_;
+  std::shared_future<void> QueueIdClose(std::function<void()> destroy, std::string transmission_id);
   std::shared_future<void> QueueIdPeerClose(MiniRtcPeerPtr* peer,
       std::shared_ptr<PeerEventHandler> events, std::string transmission_id);
   IdPeerClose* FindIdPeerClose(const std::string& id);
@@ -196,7 +213,9 @@ class GuiRuntime : protected gui_detail::GuiState {
   }
   int ConnectTo(const std::string& remote_id, const char* password,
                 bool remember_password, bool bypass_presence_check = false,
-                bool background = false);
+                RemoteSession::StartMode mode = {});
+  void InitializeViewerPreferences(RemoteSession& session, std::string device);
+  void SaveToolbarPreference(RemoteSession& session, bool ToolbarPreferences::*setting, bool enabled);
   // UI thread: mute this receiver without stopping audio for other controllers.
   void MuteRemoteAudio(const std::shared_ptr<RemoteSession>& props);
   void UnmuteRemoteAudio(const std::shared_ptr<RemoteSession>& props);
@@ -235,8 +254,12 @@ class GuiRuntime : protected gui_detail::GuiState {
   std::string incoming_microphone_controller_;
   uint32_t incoming_microphone_request_ = 0;
   int RequestSingleDevicePresence(const std::string& remote_id,
-                                  const char* password, bool remember_password);
+                                  const char* password, bool remember_password,
+                                  RemoteSession::StartMode mode);
   bool CanRegisterDevice();
+  Roughtime roughtime_;
+  NetworkTimeStatus network_time_ = NetworkTimeStatus::System;
+  bool UpdateNetworkTime();
   void TickSignalReconnect();
   int ForceSignalReconnect(bool register_device = false);
 
@@ -252,6 +275,9 @@ class GuiRuntime : protected gui_detail::GuiState {
   void HandlePendingPresenceProbe();
   void HandlePresenceProbeTimeout();
   bool HasActiveSession();
+  bool HasRegistration() const;
+  bool ApplyConnectionParams(const MiniRtcConnectionParams& params);
+  int SendRegistrationMessage(const char* data, size_t size);
   void HandleServerControllerDisconnected(const std::string& remote_id,
                                           const char* reason);
   void HandleWindowsServiceIntegration();
@@ -261,7 +287,7 @@ class GuiRuntime : protected gui_detail::GuiState {
   void HandleScreenLock();
   bool HasOtherLockControllers() const {  // Caller holds connection_status_mutex_.
 #ifdef _WIN32
-    if (frontend_lan_controller_) return true;
+    if (frontend_lan_controller_ || (unattended_host_ && id_router_.HasGuiSessions())) return true;
 #endif
     return disconnect_lock_.HasMultipleControllers();
   }
@@ -278,13 +304,14 @@ class GuiRuntime : protected gui_detail::GuiState {
   bool TrustedControllerAllowed(const std::string& remote_id);
   bool BeginControllerTrust(const std::string& remote_id, PeerEventHandler* events);
   void ForgetControllerTrust(const std::string& remote_id, PeerEventHandler* events);
+  static nlohmann::json ParseLargeHostInfo(const char* data, size_t size);
   bool HandleDeviceTrustMessage(const std::string& remote_id, PeerEventHandler* events,
                                const char* data, size_t size);
   void TickControllerTrust();
   void HandleSessionUnlockMessage(const std::string& id, PeerEventHandler* events,
                                   const nlohmann::json& message);
   void SubmitSessionUnlock(const std::shared_ptr<RemoteSession>& session,
-                           std::shared_ptr<unlock::Secret> password, bool remember);
+                           std::shared_ptr<unlock::Password> password, bool remember);
 #if defined(_WIN32) || (defined(__linux__) && !defined(__OHOS__))
   void TickSessionUnlock();
 #endif
@@ -310,6 +337,7 @@ class GuiRuntime : protected gui_detail::GuiState {
 #endif
     bool locked_on_connect = false;
     bool unlock_requested = false;
+    bool supports_blank_password = false;
 #endif
     bool pending = false, invalid = false, closing = false, capable = false;
     bool IsTrusted(const TrustedDevices* devices) const {
@@ -348,7 +376,8 @@ class GuiRuntime : protected gui_detail::GuiState {
       const std::string& remote_id);
   // UI thread: send mapped mouse/keyboard input to the current control target,
   // or every connected session while that target leads DeskHub group control.
-  void SendRemoteInput(RemoteAction action, float wheel_delta = 0, bool precise_scroll = false);
+  void SendRemoteInput(RemoteAction action, float wheel_delta = 0,
+                       bool precise_scroll = false, const std::string& relay_target = {});
   InputOutcome ApplyRemoteInput(const std::string& remote_id, const RemoteAction& action);
   void HandleAutomation(const std::string& remote_id, const nlohmann::json& request);
   DesktopAutomation desktop_automation_;
@@ -398,9 +427,50 @@ class GuiRuntime : protected gui_detail::GuiState {
   // Set before initializing callbacks; immutable for the process lifetime.
   bool unattended_host_ = false;
   bool managed_host_frontend_ = false;
+  bool UsesHostMirror(const std::string& id) const;
+#ifdef _WIN32
+  enum class EndpointState { Prepared, Active };
+  struct EndpointRoute {
+    uint64_t epoch;
+    EndpointState state;
+    std::string device;
+    uint64_t audio_tx = 0, audio_rx = 0, file_tx = 0, file_rx = 0;
+  };
+  mutable std::mutex endpoint_mutex_;
+  friend class IdSessionRouter;
+  friend class DeviceRegistration;
+  std::atomic<std::shared_ptr<DeviceRegistration>> registration_;
+  int StartDeviceRegistration(const std::string& diagnostics, const std::string& announcements);
+  IdSessionRouter id_router_{*this};
+  std::map<std::string, EndpointRoute> endpoint_routes_;
+  bool endpoint_transport_configured_ = false;
+  uint64_t endpoint_attachment_ = 0, endpoint_pipe_generation_ = 0;
+  std::atomic<bool> endpoint_reset_requested_{false};
+  bool frontend_supports_endpoint_ = false;  // Host thread; reset on pipe loss.
+  void AnnounceEndpoint();
+  std::string ready_endpoint_device_, initialized_endpoint_device_;
+  std::atomic<bool> has_endpoint_routes_{false};
+  static std::string SignalRecipient(const nlohmann::json& signal, const std::string& device);
+  static int SendEndpointSignal(const char* wire, size_t size, void* context);
+  bool HandleEndpointMessage(const nlohmann::json& message);
+  void ResetEndpointRoutes();
+  // UI thread owns the map. Mutations take remote_sessions_mutex_ exclusively
+  // so ControllerEventsLocked can look up a peer on transport workers.
+  std::map<std::string, std::shared_ptr<PeerEventHandler>> endpoint_peers_;
+  void TickEndpointPeers();
+  bool CreateEndpointPeer(const std::string& id, uint64_t epoch, const std::string& device);
+  void DeliverEndpointInput(EndpointInput input);
+  void RetireEndpointPeer(const std::string& id, bool aborted = false);
+  void ResetEndpointPeers();
+  void EndpointClosed(const std::string& id, uint64_t epoch, bool aborted);
+  void UpdateEndpointReadiness();
+  void CountEndpointPayload(const std::string& id, uint64_t epoch, bool tx, bool audio, size_t bytes);
+#endif
   static HostPlatform ClientPlatform();
+  bool SupportsClipboardWriteAck() const;
   nlohmann::json BuildHostInformation(bool advertise_trust = false,
       const std::vector<DisplayResolutionPreference>& preferences = {});
+  void RefreshHostCapabilities();
   void AnnounceHostCapabilities(const std::string& id);
   void SendHostInformation(const std::string& id, nlohmann::json information);
   std::mutex host_information_mutex_;
@@ -418,12 +488,16 @@ class GuiRuntime : protected gui_detail::GuiState {
   std::unordered_map<std::string, LockedMouseMotion> locked_mouse_motion_;
   std::shared_ptr<LocalHostChannel> local_host_;
   std::atomic<bool> local_gui_ready_{false};
+  // The service relays clipboard writes to the attached user's desktop.
+  std::atomic<bool> frontend_clipboard_sync_{false};
+  std::optional<bool> reported_clipboard_sync_;
   // The persistent host and its user-session frontend can each own LAN connections.
   std::atomic<bool> frontend_lan_controller_{false};
   std::optional<bool> reported_lan_controller_;
   std::mutex local_host_state_mutex_;
   std::map<std::string, nlohmann::json> local_controller_info_;
   std::map<std::string, uint64_t> mirrored_controllers_;
+  std::map<std::string, uint64_t> retired_mirrors_;  // UI thread, current attachment only.
   std::map<std::string, std::pair<uint64_t, IncomingHistory>> detached_mirror_history_;
   uint64_t next_controller_epoch_ = 0;
   uint64_t next_local_host_status_ = 0;
@@ -447,6 +521,8 @@ class GuiRuntime : protected gui_detail::GuiState {
   bool ForwardUserSessionData(const std::string& id, const std::string& stream,
                               const char* data, size_t size, bool trusted);
   void PublishLocalHostStatus();
+  bool UpdateMaintenanceActive() const;
+  void SendLocalHostHello();
   bool SendLocalHostCommand(nlohmann::json message);
   bool IsMirroredController(const std::string& id) {
     if (!managed_host_frontend_) return false;

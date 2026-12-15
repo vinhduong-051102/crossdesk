@@ -108,23 +108,56 @@ struct MobileSessionPreferences: Codable {
 
     var mouseControlMode = MouseControlMode.relative
     var virtualMouseVisible = true
+    // Keep older device profiles decodable and their game overlay clear.
+    private var storedGameMouseVisible: Bool?
+    var gameMouseVisible: Bool {
+        get { storedGameMouseVisible ?? false }
+        set { storedGameMouseVisible = newValue }
+    }
     // Older profiles have no placement and use the default control positions.
     var statusOrbPlacement: OrbPlacement?
     var manualMouseBarCenter: CGPoint?
-    // Older device profiles omit this key and use the default docked buttons.
+    private var storedFixedMousePointer: Bool?
     private var storedMouseBarFollowsPointer: Bool?
+    var fixedMousePointer: Bool {
+        get { storedFixedMousePointer ?? false }
+        set {
+            storedFixedMousePointer = newValue
+            storedMouseBarFollowsPointer = false
+        }
+    }
     var mouseBarFollowsPointer: Bool {
-        get { storedMouseBarFollowsPointer ?? false }
-        set { storedMouseBarFollowsPointer = newValue }
+        get { !fixedMousePointer && storedMouseBarFollowsPointer == true }
+        set {
+            storedMouseBarFollowsPointer = newValue
+            if newValue { storedFixedMousePointer = false }
+        }
     }
-    // Profiles saved before this option used the global landscape lock.
-    private static var legacyAutoRotate: Bool {
-        !UserDefaults.standard.bool(forKey: "crossdesk.mobile.auto-landscape")
+    private var storedInvertWheel: Bool?
+    var invertWheel: Bool {
+        get { storedInvertWheel ?? false }
+        set { storedInvertWheel = newValue }
     }
+    private var storedSwapCtrlAndCommand: Bool?
+    var swapCtrlAndCommand: Bool {
+        get { storedSwapCtrlAndCommand ?? false }
+        set { storedSwapCtrlAndCommand = newValue }
+    }
+    private static let orientationKey = "crossdesk.mobile.session-orientation"
     private var storedAutoRotate: Bool?
-    var autoRotate: Bool {
-        get { storedAutoRotate ?? Self.legacyAutoRotate }
-        set { storedAutoRotate = newValue }
+    private var storedOrientation: SessionOrientation?
+    var orientation: SessionOrientation {
+        if let storedOrientation { return storedOrientation }
+        // Only the original landscape switch explicitly requested landscape.
+        if let storedAutoRotate { return storedAutoRotate ? .automatic : .portrait }
+        return UserDefaults.standard.bool(forKey: "crossdesk.mobile.auto-landscape") ? .landscapeRight : .automatic
+    }
+    @MainActor var autoRotate: Bool {
+        get { orientation == .automatic }
+        set {
+            storedAutoRotate = newValue
+            storedOrientation = newValue ? .automatic : .current
+        }
     }
     var fixedPicture = false
     var gameMode = false
@@ -145,10 +178,15 @@ struct MobileSessionPreferences: Codable {
         let rate = defaults.integer(forKey: "crossdesk.mobile.video-frame-rate")
         return Self(mouseControlMode: .saved,
                     virtualMouseVisible: defaults.object(forKey: "crossdesk.mobile.virtual-mouse-visible") as? Bool ?? true,
+                    storedGameMouseVisible: defaults.bool(forKey: "crossdesk.mobile.game-mouse-visible"),
                     statusOrbPlacement: orbPlacement,
                     manualMouseBarCenter: mouseBarCenter,
-                    storedMouseBarFollowsPointer: defaults.object(forKey: "crossdesk.mobile.mouse-bar-follows-pointer") as? Bool,
-                    storedAutoRotate: defaults.object(forKey: "crossdesk.mobile.auto-rotate") as? Bool ?? legacyAutoRotate,
+                    storedFixedMousePointer: defaults.bool(forKey: "crossdesk.mobile.fixed-mouse-pointer"),
+                    storedMouseBarFollowsPointer: defaults.bool(forKey: "crossdesk.mobile.mouse-bar-follows-pointer"),
+                    storedInvertWheel: defaults.bool(forKey: "crossdesk.mobile.invert-wheel"),
+                    storedSwapCtrlAndCommand: defaults.bool(forKey: "crossdesk.mobile.swap-ctrl-command"),
+                    storedAutoRotate: defaults.object(forKey: "crossdesk.mobile.auto-rotate") as? Bool,
+                    storedOrientation: defaults.string(forKey: orientationKey).flatMap(SessionOrientation.init(rawValue:)),
                     fixedPicture: defaults.bool(forKey: "crossdesk.mobile.fixed-picture"),
                     gameMode: defaults.bool(forKey: "crossdesk.mobile.game-mode"),
                     nativeTouch: defaults.bool(forKey: "crossdesk.mobile.native-touch"),
@@ -163,10 +201,15 @@ struct MobileSessionPreferences: Codable {
         mouseControlMode.save()
         videoAdaptationPolicy.save()
         defaults.set(virtualMouseVisible, forKey: "crossdesk.mobile.virtual-mouse-visible")
+        defaults.set(gameMouseVisible, forKey: "crossdesk.mobile.game-mouse-visible")
         defaults.set(statusOrbPlacement.flatMap { try? encoder.encode($0) }, forKey: Self.orbPlacementKey)
         defaults.set(manualMouseBarCenter.flatMap { try? encoder.encode($0) }, forKey: Self.mouseBarCenterKey)
+        defaults.set(fixedMousePointer, forKey: "crossdesk.mobile.fixed-mouse-pointer")
         defaults.set(mouseBarFollowsPointer, forKey: "crossdesk.mobile.mouse-bar-follows-pointer")
-        defaults.set(autoRotate, forKey: "crossdesk.mobile.auto-rotate")
+        defaults.set(invertWheel, forKey: "crossdesk.mobile.invert-wheel")
+        defaults.set(swapCtrlAndCommand, forKey: "crossdesk.mobile.swap-ctrl-command")
+        defaults.set(orientation == .automatic, forKey: "crossdesk.mobile.auto-rotate")
+        defaults.set(orientation.rawValue, forKey: Self.orientationKey)
         defaults.set(fixedPicture, forKey: "crossdesk.mobile.fixed-picture")
         defaults.set(gameMode, forKey: "crossdesk.mobile.game-mode")
         defaults.set(nativeTouch, forKey: "crossdesk.mobile.native-touch")
@@ -237,14 +280,18 @@ private enum RecentConnectionStore {
 private enum ConnectionCredentialStore {
     private static let service = "cn.crossdesk.mobile.saved-password"
 
-    static func password(for account: String) -> String? {
+    static func password(for account: String) throws -> String? {
         var attributes = query(for: account)
         attributes[kSecReturnData as String] = true
         attributes[kSecMatchLimit as String] = kSecMatchLimitOne
         var result: CFTypeRef?
-        guard SecItemCopyMatching(attributes as CFDictionary, &result) == errSecSuccess,
-              let data = result as? Data else { return nil }
-        return String(data: data, encoding: .utf8)
+        let status = SecItemCopyMatching(attributes as CFDictionary, &result)
+        if status == errSecItemNotFound { return nil }
+        guard status == errSecSuccess, let data = result as? Data,
+              let value = String(data: data, encoding: .utf8) else {
+            throw NSError(domain: NSOSStatusErrorDomain, code: Int(status))
+        }
+        return value
     }
 
     private static func query(for account: String) -> [String: Any] {
@@ -438,8 +485,8 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
             value.saveGlobal()
         }
         if key == activeProfileKey {
-            if sessionVisible && value.autoRotate != preferences.autoRotate {
-                AppOrientation.setSessionAutoRotate(value.autoRotate)
+            if sessionVisible && value.orientation != preferences.orientation {
+                AppOrientation.setSessionOrientation(value.orientation)
             }
             preferences = value
         } else { objectWillChange.send() }
@@ -486,7 +533,13 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     @Published private(set) var isConnecting = false
     @Published private(set) var isConnected = false {
         didSet {
-            if oldValue && !isConnected { stopMicrophone(); audioPlayer.setEnabled(false) }
+            transfers.pauseSending(!isConnected || viewOnly)
+            if oldValue && !isConnected {
+                setClipboardSync(false)
+                cancelWindowsUnlock()
+                stopMicrophone()
+                audioPlayer.setEnabled(false)
+            }
         }
     }
     @Published private(set) var sessionVisible = false
@@ -502,10 +555,17 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     @Published private(set) var displays: [String] = [NSLocalizedString("显示器 1", comment: "")]
     @Published private(set) var displaySizes: [CGSize] = []
     @Published var selectedDisplay = 0
+    @Published var connectViewOnly = false
     @Published var viewOnly = false {
         didSet {
             bridge.viewOnly = viewOnly
-            if viewOnly { stopMicrophone() }
+            transfers.pauseSending(viewOnly || !isConnected)
+            if viewOnly {
+                setClipboardSync(false)
+                remoteFiles.reset()
+                stopMicrophone()
+                cancelWindowsUnlock()
+            }
         }
     }
     @Published private(set) var lockOnDisconnect: Bool?
@@ -521,6 +581,10 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     private var nextMicrophoneRequest: UInt32 = 0
     @Published var audioEnabled = true
     @Published private(set) var clipboardStatus = ""
+    @Published private(set) var receivedClipboard = ""
+    @Published private(set) var clipboardSyncEnabled = false
+    private var clipboardChange = 0
+    private static let remoteClipboardType = "com.chunkdash.crossdesk.remote-clipboard"
     @Published private(set) var keyboardInputStatus = ""
     var nativeTouchEnabled: Bool { !viewOnly && supportsNativeTouch && preferences.nativeTouch }
     @Published private(set) var supportsNativePen = false
@@ -528,9 +592,8 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     @Published private(set) var supportsRelativeMouse = false
     @Published private(set) var supportsTextInput = false
     @Published private(set) var controlStatus = ""
-    @Published private(set) var transferStatus = ""
-    @Published private(set) var transferProgress = 0.0
-    @Published private(set) var receivedFileURL: URL?
+    let transfers: SessionTransfers
+    let remoteFiles: RemoteFiles
     @Published private(set) var history = SignalServerConfiguration.official.history
     @Published private(set) var recentConnections: [RecentConnection] = []
     private var activeHistory: ConnectionHistory?
@@ -540,6 +603,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     @Published private(set) var connectionFailureMessage: String?
     @Published private(set) var remoteUpdateMessage: String?
     @Published private(set) var remotePlatform: RemoteHostPlatform = .unknown
+    var canSwapCtrlAndCommand: Bool { remotePlatform == .windows || remotePlatform == .linux }
 
     let bridge: CrossDeskRTCBridge
     private let networkPath = NWPathMonitor()
@@ -618,7 +682,10 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     override init() {
         let player = RemoteAudioPlayer()
         audioPlayer = player
-        bridge = CrossDeskRTCBridge(audioQueue: player.queue, audioHandler: player.enqueue)
+        let rtc = CrossDeskRTCBridge(audioQueue: player.queue, audioHandler: player.enqueue)
+        bridge = rtc
+        remoteFiles = RemoteFiles { [weak rtc] request in rtc?.browseFiles(request) }
+        transfers = SessionTransfers { [weak rtc] url in rtc?.sendFile(at: url) ?? 0 }
         super.init()
         history = (customServer ?? .official).history
         history.adoptLegacyHistory()
@@ -681,10 +748,12 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         refreshRecentConnectionPresenceAfterForeground()
         refreshAnnouncements()
         resumeVideoAfterForeground()
+        syncLocalClipboard()
     }
 
     func applicationDidEnterBackground() {
         appIsActive = false
+        cancelWindowsUnlock()
         stopMicrophone()
         signalingResumePending = hasNetworkConsent
         appUpdates.setEnabled(false)
@@ -836,7 +905,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         return nil
     }
 
-    func connect(password: String, rememberPassword: Bool, saved: Bool = false, replacement: String? = nil) {
+    func connect(password: String, rememberPassword: Bool, viewOnly: Bool, saved: Bool = false, replacement: String? = nil) {
         guard canStartConnection else { return }
         guard let target = connectionTarget(remoteID.trimmingCharacters(in: .whitespacesAndNewlines)) else { return }
         expectedHostKey = replacement ?? recentConnections.first(where: { $0.id == target })?.boundFingerprint ?? ""
@@ -846,6 +915,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         rejectedPasswordPrompt = nil
         self.password = password
         pendingRememberPassword = rememberPassword
+        self.viewOnly = viewOnly
         connect()
     }
 
@@ -871,10 +941,10 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     private func beginRemoteConnection(_ identifier: String) {
         guard let configuration = bridgeConfiguration else { return }
         AppOrientation.endSession()
+        transfers.reset()
         networkStatistics = RemoteNetworkStatistics()
         resetRemoteHostInfo()
         cancelVideoRecovery()
-        viewOnly = false
         let key = profileKey(for: identifier)
         let device = devicePreferences(for: key)
         activeProfileKey = device == nil ? nil : key
@@ -895,7 +965,8 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         sessionVisible = false
         resetRemoteCursorState()
         connectionStatus = NSLocalizedString("正在准备连接…", comment: "")
-        bridge.connect(toRemoteID: identifier, password: password, expectedKey: expectedHostKey, saved: usingSavedCredential, forceRelay: forceRelay,
+        bridge.connect(toRemoteID: identifier, password: password, expectedKey: expectedHostKey, saved: usingSavedCredential,
+                       windowsUnlock: pendingRememberPassword && !viewOnly, forceRelay: forceRelay,
                        displayResolutions: RemoteDisplayResolutionStore.message(key: resolutionPreferenceKey))
     }
 
@@ -1006,12 +1077,13 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     }
 
     private func resetConnection() {
+        cancelWindowsUnlock()
+        windowsUnlockNotice = nil
         pictureInPicture.endSession()
         clipboardStatus = ""
+        receivedClipboard = ""
         controlStatus = ""
-        transferStatus = ""
-        transferProgress = 0
-        receivedFileURL = nil
+        transfers.reset()
         resetRemoteHostInfo()
         activeProfileKey = nil
         preferences = .global
@@ -1051,6 +1123,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     }
 
     private func resetRemoteHostInfo() {
+        remoteFiles.reset()
         lockTimeout?.cancel()
         lockTimeout = nil
         disconnectLockRequest = 0
@@ -1111,6 +1184,127 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         remoteVersionCheckTask?.resume()
     }
 
+    @Published private(set) var windowsUnlockPrompt = false
+    @Published var windowsUnlockNotice: String?
+    private(set) var windowsAllowsBlank = false
+    private var windowsTarget = ""
+    private var windowsSubmitted = false
+    private var windowsFromStore = false
+    private static let pendingUnlock = "pending:"
+    private var windowsDraft: String?
+    var hasWindowsDraft: Bool { windowsDraft != nil }
+    var hasBlankWindowsDraft: Bool { windowsDraft == "B" }
+    private var windowsToSave: String?
+    private var windowsTimeout: Task<Void, Never>?
+
+    private func windowsAccount(_ id: String) -> String {
+        "windows-unlock-v1:" + history.account(for: id)
+    }
+
+    private var canUnlockWindows: Bool {
+        appIsActive && UIApplication.shared.applicationState == .active && hasNetworkConsent &&
+            pendingRememberPassword && !viewOnly && activeHistory == history
+    }
+
+    func cancelWindowsUnlock() {
+        bridge.windowsUnlockPending = false
+        windowsTimeout?.cancel()
+        windowsTimeout = nil
+        windowsUnlockPrompt = false
+        windowsTarget = ""
+        windowsSubmitted = false
+        windowsFromStore = false
+        windowsDraft = nil
+        windowsToSave = nil
+    }
+
+    private func scheduleWindowsTimeout(seconds: UInt64) {
+        windowsTimeout?.cancel()
+        windowsTimeout = Task { @MainActor [weak self] in
+            try? await Task.sleep(nanoseconds: seconds * 1_000_000_000)
+            guard !Task.isCancelled, let self else { return }
+            if self.windowsSubmitted {
+                self.windowsUnlockNotice = NSLocalizedString("请在远端登录界面完成解锁。", comment: "")
+            }
+            self.cancelWindowsUnlock()
+        }
+    }
+
+    func rtcBridge(_ bridge: CrossDeskRTCBridge, windowsUnlock state: String,
+                   target: String, allowBlank: Bool) {
+        guard canUnlockWindows, !target.isEmpty else { cancelWindowsUnlock(); return }
+        if state == "offer" {
+            windowsTarget = target
+            windowsAllowsBlank = allowBlank
+            scheduleWindowsTimeout(seconds: 120)
+            presentWindowsUnlockIfReady()
+            return
+        }
+        guard target == windowsTarget else { return }
+        defer { cancelWindowsUnlock() }
+        guard isConnected, windowsSubmitted else { return }
+        let account = windowsAccount(activeRemoteID)
+        if state == "accepted", let record = windowsToSave {
+            if !ConnectionCredentialStore.save(password: record, for: account) {
+                windowsUnlockNotice = NSLocalizedString("无法更新本机保存的 Windows 密码。", comment: "")
+            }
+        } else if state == "accepted", hasWindowsDraft {
+            ConnectionCredentialStore.removePassword(for: account)
+        } else if state == "rejected" {
+            if windowsFromStore { ConnectionCredentialStore.removePassword(for: account) }
+            windowsUnlockNotice = NSLocalizedString("Windows 拒绝了账号密码。请关闭此提示，在远端登录界面重试或选择 PIN。", comment: "")
+        } else if state == "expired" {
+            windowsUnlockNotice = NSLocalizedString("请在远端登录界面完成解锁。", comment: "")
+        }
+    }
+
+    private func presentWindowsUnlockIfReady() {
+        guard isConnected, canUnlockWindows, !windowsTarget.isEmpty,
+              !windowsUnlockPrompt, !windowsSubmitted else { return }
+        if let record = try? ConnectionCredentialStore.password(for: windowsAccount(activeRemoteID)) {
+            let pending = record.hasPrefix(Self.pendingUnlock)
+            let prefix = pending ? Self.pendingUnlock : windowsTarget + ":"
+            // Strip the ASCII marker as UTF-8, even if the password begins with a combining mark.
+            let value = record.utf8.dropFirst(prefix.utf8.count)
+            let blank = value.elementsEqual("B".utf8) && windowsAllowsBlank
+            if record.hasPrefix(prefix), blank || (value.first == UInt8(ascii: "P") && value.count > 1) {
+                if pending {
+                    windowsDraft = String(decoding: value, as: UTF8.self)
+                } else {
+                    windowsFromStore = true
+                    submitWindowsUnlock(password: String(decoding: value.dropFirst(), as: UTF8.self),
+                                        blank: blank, remember: false)
+                    return
+                }
+            }
+        }
+        windowsUnlockPrompt = true
+    }
+
+    func submitWindowsUnlock(password input: String, blank: Bool, remember: Bool, useDraft: Bool = false) {
+        let password: String
+        if useDraft {
+            guard let windowsDraft, windowsDraft.utf8.first == UInt8(ascii: "P") else { return }
+            password = String(decoding: windowsDraft.utf8.dropFirst(), as: UTF8.self)
+        } else {
+            password = input
+        }
+        guard canUnlockWindows, isConnected, !windowsSubmitted, !windowsTarget.isEmpty,
+              blank == password.isEmpty, !blank || windowsAllowsBlank,
+              password.utf8.count <= 1024, !password.contains("\0") else { return }
+        windowsUnlockPrompt = false
+        windowsSubmitted = true
+        if useDraft || (blank && hasBlankWindowsDraft) { windowsFromStore = true }
+        bridge.windowsUnlockPending = true
+        if remember { windowsToSave = windowsTarget + ":" + (blank ? "B" : "P" + password) }
+        scheduleWindowsTimeout(seconds: 35)
+        bridge.submitWindowsUnlock(windowsTarget, password: password, blank: blank) { [weak self] sent in
+            guard let self, !sent, self.windowsSubmitted else { return }
+            self.cancelWindowsUnlock()
+            self.windowsUnlockNotice = NSLocalizedString("无法提交 Windows 密码。", comment: "")
+        }
+    }
+
     private func credentialAccount(for remoteID: String) -> String {
         let record = recentConnections.first { $0.id == remoteID }
         if let ref = record?.credentialRef {
@@ -1125,7 +1319,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     func savedCredential(for remoteID: String) -> String? {
         guard let record = recentConnections.first(where: { $0.id == remoteID }),
               record.remembersPassword, !record.savedPasswordRejected else { return nil }
-        let value = ConnectionCredentialStore.password(for: credentialAccount(for: remoteID))
+        let value = try? ConnectionCredentialStore.password(for: credentialAccount(for: remoteID))
         guard CrossDeskRTCBridge.isDomainEndpoint(remoteID) else { return value }
         guard record.credentialRef != nil,
               let pin = record.boundFingerprint, let value, value.hasPrefix(pin + ":") else { return nil }
@@ -1281,6 +1475,57 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         history.save(recentConnections)
     }
 
+    func editRecentPassword(_ id: String, in scope: ConnectionHistory, lock: Bool,
+                            password: String, blank: Bool) -> String? {
+        let error = NSLocalizedString("无法保存密码，请检查系统凭据库后重试。", comment: "")
+        guard scope == history, let index = recentConnections.firstIndex(where: { $0.id == id }) else {
+            return NSLocalizedString("保存失败，请重试", comment: "")
+        }
+        let device = recentConnections[index]
+        if lock {
+            guard device.platform == .windows || device.platform == .unknown,
+                  !blank || device.platform == .windows, blank == password.isEmpty,
+                  password.utf8.count <= 1024, !password.contains("\0") else {
+                return NSLocalizedString("无法提交 Windows 密码。", comment: "")
+            }
+            let account = windowsAccount(id)
+            var prefix = Self.pendingUnlock
+            do {
+                // Only a previously verified Windows account can receive an edit automatically.
+                if let previous = try ConnectionCredentialStore.password(for: account), !blank,
+                   let match = previous.range(of: "^CrossDesk/WindowsUnlock/viewer/[0-9a-f]{64}:", options: .regularExpression) {
+                    prefix = String(previous[match])
+                }
+            } catch {
+                return NSLocalizedString("安全存储不可用，请解锁设备后重试", comment: "")
+            }
+            let value = prefix + (blank ? "B" : "P" + password)
+            return ConnectionCredentialStore.save(password: value, for: account) ? nil : error
+        }
+
+        let alphanumeric = password.utf8.allSatisfy { (48...57).contains($0) || (65...90).contains($0) || (97...122).contains($0) }
+        if id.contains(":"), !alphanumeric || password.utf8.count != 6 {
+            return NSLocalizedString("访问密码必须为 6 位英文字母或数字，区分大小写。", comment: "")
+        }
+        guard !blank, alphanumeric, (1...6).contains(password.utf8.count) else {
+            return NSLocalizedString("请输入 1–6 位英文字母或数字密码", comment: "")
+        }
+        var value = password
+        if CrossDeskRTCBridge.isDomainEndpoint(id) {
+            guard let pin = device.boundFingerprint, let ref = device.credentialRef, !ref.isEmpty else {
+                return NSLocalizedString("请先通过此域名连接并勾选「保存密码」，以确认设备身份。", comment: "")
+            }
+            value = pin + ":" + password
+        }
+        guard ConnectionCredentialStore.save(password: value, for: credentialAccount(for: id)) else { return error }
+        var updated = recentConnections
+        updated[index].remembersPassword = true
+        updated[index].savedPasswordRejected = false
+        guard history.save(updated) else { return error }
+        recentConnections = updated
+        return nil
+    }
+
     func deleteGroup(_ name: String, in scope: ConnectionHistory) {
         guard scope == history, !name.isEmpty else { return }
         var updated = recentConnections
@@ -1300,7 +1545,8 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
             recentConnections = updated
             if activeRemoteID == connection.id { connectionRecorded = true }
         }
-        guard ConnectionCredentialStore.removePassword(for: account) else {
+        guard ConnectionCredentialStore.removePassword(for: windowsAccount(connection.id)),
+              ConnectionCredentialStore.removePassword(for: account) else {
             connectionFailureMessage = NSLocalizedString("安全存储不可用，请解锁设备后重试", comment: "")
             return
         }
@@ -1352,6 +1598,9 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
             return
         }
         recentConnections = updated
+        if !pendingRememberPassword {
+            ConnectionCredentialStore.removePassword(for: windowsAccount(activeRemoteID))
+        }
         if !pendingRememberPassword || (domain && previous?.credentialRef != nil && account != oldAccount) {
             ConnectionCredentialStore.removePassword(for: oldAccount)
         }
@@ -1574,25 +1823,109 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         updateAudioPlayback()
     }
 
-    func sendClipboard() {
-        guard hasNetworkConsent, isConnected, !viewOnly else { return }
+    private var canSyncClipboard: Bool {
+        appIsActive && UIApplication.shared.applicationState == .active &&
+            hasNetworkConsent && isConnected && sessionVisible && !viewOnly
+    }
+
+    func setClipboardSync(_ enabled: Bool) {
+        guard enabled != clipboardSyncEnabled, !enabled || canSyncClipboard else { return }
+        clipboardSyncEnabled = enabled
+        clipboardStatus = ""
+        if enabled {
+            // Establish a baseline without reading anything copied before opt-in.
+            clipboardChange = UIPasteboard.general.changeCount
+            NotificationCenter.default.addObserver(self, selector: #selector(clipboardDidChange(_:)),
+                                                   name: UIPasteboard.changedNotification, object: UIPasteboard.general)
+        } else {
+            NotificationCenter.default.removeObserver(self, name: UIPasteboard.changedNotification, object: nil)
+        }
+    }
+
+    @objc private func clipboardDidChange(_ notification: Notification) {
+        syncLocalClipboard()
+    }
+
+    // A new local copy takes precedence over an incoming write. Change
+    // notifications can be delayed or coalesced, including for our own writes.
+    @discardableResult private func syncLocalClipboard() -> Bool {
+        guard clipboardSyncEnabled, canSyncClipboard else { return false }
+        let board = UIPasteboard.general
+        let change = board.changeCount
+        let previous = clipboardChange
+        guard change != previous else { return false }
+        clipboardChange = change
+        guard !board.types.contains(Self.remoteClipboardType) else { return false }
+        guard board.hasStrings else { return true }
+        guard let text = board.string else {
+            clipboardStatus = NSLocalizedString("无法访问剪贴板，请重试。", comment: "")
+            return true
+        }
+        // Reading another app's text can wait for the system paste prompt.
+        guard clipboardSyncEnabled, clipboardChange == change else { return true }
+        guard canSyncClipboard else {
+            // If the prompt temporarily deactivated the app, retry on resume.
+            clipboardChange = previous
+            return true
+        }
+        guard board.changeCount == change else { return true }
+        sendClipboard(text)
+        return true
+    }
+
+    func localClipboardText() -> String? {
+        guard isConnected, !viewOnly else { return nil }
         guard let text = UIPasteboard.general.string, !text.isEmpty else {
+            clipboardStatus = NSLocalizedString("剪贴板中没有文本", comment: "")
+            return nil
+        }
+        return text
+    }
+
+    func copyReceivedClipboard() {
+        guard isConnected, !viewOnly, !receivedClipboard.isEmpty else { return }
+        if clipboardSyncEnabled {
+            // UIKit may batch change notifications until the next run loop. Mark
+            // the item itself so a later user copy of identical text still syncs.
+            let board = UIPasteboard.general
+            board.setItems([["public.utf8-plain-text": receivedClipboard, Self.remoteClipboardType: Data([1])]],
+                           options: [.localOnly: true])
+            clipboardChange = board.changeCount
+        } else {
+            UIPasteboard.general.string = receivedClipboard
+        }
+        clipboardStatus = NSLocalizedString("已复制远端文本", comment: "")
+    }
+
+    func sendClipboard(_ text: String) {
+        guard hasNetworkConsent, isConnected, !viewOnly else { return }
+        guard !text.isEmpty else {
             clipboardStatus = NSLocalizedString("剪贴板中没有文本", comment: "")
             return
         }
-        guard text.lengthOfBytes(using: .utf8) <= 128 * 1024 else {
+        guard text.utf8.count <= 128 * 1024 else {
             clipboardStatus = NSLocalizedString("剪贴板文本超过 128 KiB", comment: "")
             return
         }
-        bridge.sendClipboardText(text)
-        clipboardStatus = NSLocalizedString("已发送本机剪贴板", comment: "")
+        guard !text.utf8.contains(0) else {
+            clipboardStatus = NSLocalizedString("指令发送失败，请重试", comment: "")
+            return
+        }
+        bridge.sendClipboardText(text) { [weak self] success in
+            guard let self, self.isConnected, !self.viewOnly else { return }
+            self.clipboardStatus = success ? NSLocalizedString("已发送，请在远端粘贴", comment: "") :
+                NSLocalizedString("指令发送失败，请重试", comment: "")
+        }
     }
 
-    func sendFile(_ url: URL) {
+    func rtcBridge(_ bridge: CrossDeskRTCBridge, didReceiveFileBrowser event: Data) {
         guard hasNetworkConsent, isConnected, !viewOnly else { return }
-        transferStatus = String(format: NSLocalizedString("正在发送 %1$@", comment: ""), String(describing: url.lastPathComponent))
-        transferProgress = 0
-        bridge.sendFile(at: url)
+        remoteFiles.receive(event)
+    }
+
+    func sendFiles(_ urls: [URL], generation: UUID) {
+        guard hasNetworkConsent, isConnected, !viewOnly, generation == transfers.generation else { return }
+        transfers.enqueue(urls)
     }
 
     private func startPrivacyMonitoring() {
@@ -1637,11 +1970,6 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         controlStatus = NSLocalizedString("正在发送 Ctrl+Alt+Del…", comment: "")
     }
 
-    func fileImportFailed() {
-        transferStatus = NSLocalizedString("无法读取所选文件，请重试", comment: "")
-        transferProgress = 0
-    }
-
     /// Validate the full edit before deleting anything at the remote caret.
     /// Corrections and dictation revisions share the ordered keyboard stream.
     func sendSystemTextEdit(deleting count: Int, inserting text: String) -> Bool {
@@ -1668,6 +1996,10 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         }
         keyboardInputStatus = ""
         return true
+    }
+
+    func sendScroll(x: Float, y: Float, deltaX: Int, deltaY: Int) {
+        bridge.sendScrollX(x, y: y, deltaX: deltaX, deltaY: preferences.invertWheel ? -deltaY : deltaY)
     }
 
     func sendKeyStroke(_ keyCode: UInt) {
@@ -1772,8 +2104,9 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
             if videoSettings.requestID == 0 { updateVideoSettings() }
             checkRemoteVersionIfNeeded()
             recordSuccessfulConnectionIfNeeded()
+            presentWindowsUnlockIfReady()
             updateAudioPlayback()
-            AppOrientation.setSessionAutoRotate(preferences.autoRotate)
+            AppOrientation.setSessionOrientation(preferences.orientation)
         case 2: connectionStatus = NSLocalizedString("正在收集 ICE 候选", comment: "")
         case 3: finishConnection(withError: NSLocalizedString("网络连接已中断，请重新连接。", comment: ""))
         case 4:
@@ -1992,8 +2325,11 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
 
     func rtcBridge(_ bridge: CrossDeskRTCBridge, didReceiveClipboardText text: String) {
         guard hasNetworkConsent, isConnected, !viewOnly else { return }
-        UIPasteboard.general.string = text
+        receivedClipboard = text
         clipboardStatus = NSLocalizedString("已接收远端剪贴板", comment: "")
+        if clipboardSyncEnabled, canSyncClipboard, !syncLocalClipboard() {
+            copyReceivedClipboard()
+        }
     }
 
     func rtcBridge(_ bridge: CrossDeskRTCBridge, didReceiveServiceAvailable available: Bool,
@@ -2010,25 +2346,10 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     }
 
     func rtcBridge(_ bridge: CrossDeskRTCBridge,
-                   didUpdateFileTransfer fileName: String,
-                   progress: Double,
-                   sending: Bool) {
-        guard hasNetworkConsent, isConnected else { return }
-        if progress < 0 {
-            transferStatus = String(format: NSLocalizedString("%1$@ 传输失败", comment: ""), String(describing: fileName))
-            transferProgress = 0
-            return
-        }
-        transferProgress = progress
-        let percent = Int((progress * 100).rounded())
-        transferStatus = "\(NSLocalizedString(sending ? "发送" : "接收", comment: "")) \(fileName) · \(percent)%"
-    }
-
-    func rtcBridge(_ bridge: CrossDeskRTCBridge, didReceiveFileAt fileURL: URL) {
-        guard hasNetworkConsent, isConnected else { return }
-        receivedFileURL = fileURL
-        transferStatus = String(format: NSLocalizedString("已接收 %1$@", comment: ""), String(describing: fileURL.lastPathComponent))
-        transferProgress = 1
+                   didUpdateFile id: UInt32, name: String, progress: Double,
+                   sending: Bool, completedURL: URL?) {
+        guard hasNetworkConsent, isConnected || sessionVisible else { return }
+        transfers.update(id: id, name: name, progress: progress, sending: sending, url: completedURL)
     }
 
     func rtcBridge(_ bridge: CrossDeskRTCBridge,

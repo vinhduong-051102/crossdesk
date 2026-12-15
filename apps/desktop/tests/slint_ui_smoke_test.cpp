@@ -1022,13 +1022,13 @@ bool VerifyKeyVaultUi() {
     return slint::SharedString();
   });
   lan->on_lan_connect([&](slint::SharedString endpoint, slint::SharedString,
-                          slint::SharedString password, bool) {
+                          slint::SharedString password, bool, bool) {
     ++connects;
     connect_endpoint = std::string(endpoint);
     connect_password = std::string(password);
   });
   lan->set_keyvault_available(true);
-  lan->invoke_request_lan_connection("192.168.1.20", "", false, "entry-a");
+  lan->invoke_request_lan_connection("192.168.1.20", "", false, false, "entry-a");
   if (!lan->get_lan_open() || std::string(lan->get_keyvault_entry_id()) != "entry-a") {
     std::cerr << "Picking a KeyVault host must open the LAN prompt with its entry\n";
     return false;
@@ -1040,7 +1040,7 @@ bool VerifyKeyVaultUi() {
   // Without an entry the prompt waits for the user instead of auto-submitting.
   lan->set_lan_open(false);
   lan->set_keyvault_entry_id("");
-  lan->invoke_request_lan_connection("192.168.1.21", "", false, "");
+  lan->invoke_request_lan_connection("192.168.1.21", "", false, false, "");
   if (!lan->get_lan_open() || connects != 1) {
     std::cerr << "A manual LAN connect must not auto-submit a KeyVault fetch\n";
     return false;

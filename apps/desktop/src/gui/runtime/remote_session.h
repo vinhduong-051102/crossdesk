@@ -34,6 +34,7 @@
 #include "runtime/display_resolution_state.h"
 #include "runtime/display_window_frames.h"
 #include "runtime/legacy_display_input.h"
+#include "runtime/privacy_control_state.h"
 #include "cursor_presentation.h"
 #include "cursor_image.h"
 #include "minirtc.h"
@@ -107,6 +108,19 @@ struct FileTransferState {
 // Runtime state for one connected or connecting remote endpoint. It groups the
 // connection, media, input, window and transfer data that share one lifetime.
 struct RemoteSession {
+  struct StartMode {
+    bool background = false;
+    bool view_only = false;
+  };
+
+  explicit RemoteSession(StartMode mode)
+      : wall_managed_(mode.background),
+        enable_mouse_control_(!mode.background && !mode.view_only),
+        audio_capture_button_pressed_(!mode.background),
+        view_only_(mode.view_only),
+        control_mouse_(!mode.background && !mode.view_only),
+        stream_window_open_(!mode.background) {}
+
   std::shared_ptr<Thumbnail> history_store_;
   uint64_t history_generation_ = 0;
   uint64_t history_password_revision_ = 0;
@@ -125,12 +139,22 @@ struct RemoteSession {
   std::atomic<bool> clipboard_sync_enabled_{true};
   std::atomic<bool> clipboard_focused_{false};
   bool CanSyncClipboard() const { return clipboard_sync_enabled_ && clipboard_focused_; }
+  // One viewer can queue a local copy while the user is in another app.
+  // Only a focused viewer may actually publish it to the remote clipboard.
+  enum class ClipboardTarget { Inactive, Stream, Gallery };
+  std::atomic<ClipboardTarget> clipboard_target_{ClipboardTarget::Inactive};
+  bool IsFileClipboardTarget() const {
+    const auto target = clipboard_target_.load();
+    return target == ClipboardTarget::Gallery ||
+           (target == ClipboardTarget::Stream && stream_window_open_);
+  }
   std::atomic<uint64_t> input_generation_{0};
   std::atomic<bool> audio_allowed_{false};
   std::atomic<int> gallery_preview_width_{0};
   std::mutex gallery_frame_mutex_;
   std::shared_ptr<std::vector<unsigned char>> gallery_rgba_;
   int gallery_width_ = 0, gallery_height_ = 0;
+  int gallery_display_ = -1;
   uint64_t gallery_sequence_ = 0;
   std::chrono::steady_clock::time_point gallery_frame_at_{};
   VideoLatencyFrame gallery_frame_timing_;
@@ -165,14 +189,18 @@ struct RemoteSession {
   }
   // Stable device/server identity; LAN's remote_id_ is a temporary session key.
   std::string device_preference_key_;
+  std::atomic<bool> toolbar_save_failed_{false};
   ScrollAccumulator scroll_;  // UI thread, one fractional remainder per axis and session.
   bool exit_ = false;
   bool signal_connected_ = false;
-  MiniRtcSignalStatus signal_status_ = MiniRtcSignalStatus::MiniRtcSignalClosed;
+  MiniRtcSignalStatus signal_status_ = MiniRtcSignalClosed;
   bool connection_established_ = false;
   std::atomic<bool> was_connected_{false};
   // Transport callbacks publish changes; the UI thread persists history.
   std::atomic<bool> recent_connection_dirty_{false};
+  // Only the UI thread presents the warning, once per connection.
+  bool password_save_failed_ = false;
+  bool password_save_warning_shown_ = false;
   bool rejoin_ = false;
   bool net_traffic_stats_button_pressed_ = false;
   bool enable_mouse_control_ = true;
@@ -234,7 +262,6 @@ struct RemoteSession {
   std::shared_ptr<VideoLatencyStats> video_latency_ =
       std::make_shared<VideoLatencyStats>();
   std::atomic<bool> frame_dirty_{true};
-  std::atomic<bool> last_focused_stream_{false};
   std::atomic<bool> stream_window_open_{true};
   std::string remote_host_name_;
   // Host metadata and dismissal state belong to this connection and are
@@ -249,6 +276,8 @@ struct RemoteSession {
   bool wayland_share_ended_ = false;
   std::atomic<bool> relative_mouse_supported_{false};
   std::atomic<bool> precise_wheel_supported_{false};
+  std::atomic<bool> side_buttons_supported_{false};
+  bool supports_text_input_ = false;  // Guarded by remote_version_mutex_.
   std::atomic<KeyboardLayoutMode> keyboard_layout_mode_{KeyboardLayoutMode::Physical};
   std::string remote_app_version_;
   HostPlatform remote_platform_ = HostPlatform::Unknown;
@@ -275,9 +304,8 @@ struct RemoteSession {
   bool privacy_status_received_ = false;
   bool privacy_unlock_notice_ = false;
   bool privacy_desktop_available_ = true;
-  bool privacy_command_pending_ = false;
-  uint64_t privacy_command_tick_ = 0;
-  uint32_t privacy_request_revision_ = 0;
+  bool privacy_restore_pending_ = false;
+  PrivacyRequest privacy_request_;
   uint64_t privacy_status_tick_ = 0;
   std::vector<DisplayInfo> display_info_list_;
   std::mutex display_resolution_mutex_;
@@ -292,8 +320,8 @@ struct RemoteSession {
   CursorImageCache<std::shared_ptr<const CapturedCursorImage>> cursor_images_;
   std::function<void()> refresh_cursor_image_;
   // Shared by minirtc callbacks, Slint rendering and SDL audio callbacks.
-  std::atomic<MiniRtcConnectionStatus> connection_status_ = MiniRtcConnectionStatus::MiniRtcConnectionClosed;
-  std::atomic<MiniRtcTraversalMode> traversal_mode_{MiniRtcTraversalMode::MiniRtcTraversalUnknown};
+  std::atomic<MiniRtcConnectionStatus> connection_status_ = MiniRtcConnectionClosed;
+  std::atomic<MiniRtcTraversalMode> traversal_mode_{MiniRtcTraversalUnknown};
   int fps_ = 0;
   int frame_count_ = 0;
   std::chrono::steady_clock::time_point fps_sample_start_{};
