@@ -273,7 +273,7 @@ files_installed:
     ExecWait '"$INSTDIR\CrossDesk.exe" --autostart-migrate' $0
     ${If} ${Errors}
     ${OrIf} $0 != 0
-        DetailPrint "$(RetryAutostart)" /SD IDOK
+        DetailPrint "$(RetryAutostart)"
         IfSilent +2
         MessageBox MB_ICONEXCLAMATION|MB_OK "$(RetryAutostart)" /SD IDOK
     ${EndIf}
