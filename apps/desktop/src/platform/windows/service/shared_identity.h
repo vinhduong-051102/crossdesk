@@ -10,8 +10,10 @@
 #include <windows.h>
 
 #include <filesystem>
+#include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 
 namespace crossdesk {
@@ -23,6 +25,16 @@ class SharedHostIdentity {
  public:
   ~SharedHostIdentity();
   static bool Configured();
+  struct StoredStatus {
+    std::string config;
+    std::map<std::string, std::string> device_ids;
+    bool password_pending = false;
+  };
+  static StoredStatus ReadStoredStatus();
+  // No passwords or per-user target bindings belong to this machine grant.
+  // Missing or disabled = empty string. Storage/validation failures = nullopt.
+  static std::optional<std::string> ReadPowerGrant(const std::string& owner);
+  static bool SetPowerEnabled(const std::string& owner, bool enabled);
   static bool GuiPresent(bool* owns_registration = nullptr);
   bool OwnsRegistration() const { return lease_ != INVALID_HANDLE_VALUE; }
   static std::filesystem::path LanDirectory();

@@ -1,11 +1,12 @@
 # Linux 无头运行
 
-[返回 README](../README_ZH.md) · [English](HEADLESS_EN.md)
+[返回 README](README_ZH.md) · [English](HEADLESS_EN.md)
 
 无显示器的 Linux 主机可复用已有 X11 桌面，也可通过 Xvfb 创建独立虚拟桌面。画面采集、键鼠、光标和剪贴板使用同一个显示会话。
 
 先按希望看到的桌面选择方式：
 
+- 如需操作 [X11 登录界面](USER_GUIDE.md#linux-x11-login)，请开启 **开机自启**。
 - **已有桌面和打开的应用：** 按下节正常启动。
 - **服务器上的独立桌面：** 使用 [创建独立虚拟桌面](#创建独立虚拟桌面)。
 - **关闭终端后继续运行：** 查看 [后台运行](#后台运行)。
@@ -41,6 +42,8 @@ crossdesk --headless-display :10  # 示例编号，以实际会话为准
 
 ## 命令行控制台
 
+脚本可直接在 shell 中运行 `crossdesk --device-status` 或 `crossdesk --device-help`。设备管理命令和 Windows 共用 [参数、JSON 输出和退出码](COMMAND_LINE.md#windows-和-linux-被控端设备管理)。使用与无头进程相同的用户和可执行文件，在另一个终端运行。
+
 无头模式下，终端只显示设备 ID、连接密码、在线状态和操作结果，常规日志写入文件。在 SSH / 无图形环境下普通启动会自动进入此模式；也可显式启用：
 
 ```bash
@@ -67,9 +70,9 @@ xmake r crossdesk --headless
 
 | 设置名称 | 可选值 / 格式 | 生效方式 |
 | --- | --- | --- |
-| `language` | `system` / `zh-CN` / `en-US` / `ru-RU` / `zh-Hant` / `ja` / `ko` / `de` / `fr` / `es` / `pt-BR` / `tr` / `he` | 立即切换控制台和 GUI 语言，下次启动保留 |
+| `language` | `system` / `zh-CN` / `en-US` / `ru-RU` / `zh-Hant` / `ja` / `ko` / `de` / `fr` / `es` / `pt-BR` / `tr` / `he` / `vi` / `ar` | 立即切换控制台和 GUI 语言，下次启动保留 |
 | `codec` | `h264` / `h265` / `av1` | 保存后重新连接 |
-| `turn` | `off` / `auto` / `udp` / `tcp` | 保存后重新连接；`udp` / `tcp` 表示强制中继 |
+| `turn` | `off` / `auto` / `udp` / `tcp` / `relay` | 下次远程连接生效。`udp` 和 `tcp` 分别强制用指定协议中继，`relay` 仅使用服务端提供的中继 |
 | `network_proxy` | `http://proxy:8080`、`socks5://proxy:1080`、`system` 或 `off` | 通过固定代理连接 ID 服务，并使用经代理的 TCP 中继传输远控数据 |
 | `signaling_proxy` | HTTP 代理，例如 `proxy.example:8080`，或 `off` 直连 | 保存后通过所选路径重新连接 ID 服务器 |
 | `server_host` | 主机名、IP 或 HTTPS/WSS 信令地址，支持路径和显式端口 | 使用公共服务时可分步填写。自建服务之间请用 `server use` 一次指定完整地址 |

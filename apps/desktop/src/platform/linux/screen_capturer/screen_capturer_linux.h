@@ -39,6 +39,7 @@ class ScreenCapturerLinux : public ScreenCapturer {
 
   int GetCurrentMonitorIndex() const override { return current_monitor_index_.load(); }
   const char* CaptureMethod() const override;
+  void RequireX11() { require_x11_ = true; }
   bool UsesWaylandPortal() const { return backend_ == BackendType::kWayland; }
   // Installed before Init(). The worker reports the end of sharing before
   // teardown, while WaylandWorkerExited() reports when it is safe to restart.
@@ -47,7 +48,7 @@ class ScreenCapturerLinux : public ScreenCapturer {
   }
   bool WaylandWorkerExited() const;
   bool RefreshIdleDisplays(const std::function<bool(size_t)>& accept) override;
-  void SetVideoWanted(bool wanted);
+  virtual void SetVideoWanted(bool wanted);
   int SwitchTo(int monitor_index) override;
   int ResetToInitialMonitor() override;
 
@@ -78,6 +79,7 @@ class ScreenCapturerLinux : public ScreenCapturer {
   bool capture_announced_ = false;
   bool capture_paused_ = false;
   BackendType backend_ = BackendType::kNone;
+  bool require_x11_ = false;
   int fps_ = 60;
   cb_desktop_data callback_;
   cb_desktop_data callback_orig_;

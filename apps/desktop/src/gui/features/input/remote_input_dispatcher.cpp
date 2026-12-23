@@ -20,7 +20,7 @@ RemoteInputDispatcher::~RemoteInputDispatcher() { Stop(); }
 
 bool RemoteInputDispatcher::Accepts(const RemoteAction& action) {
   return action.type == ControlType::touch_frame ||
-         action.type == ControlType::mouse ||
+         (action.type == ControlType::mouse && ValidWheelSteps(action.m.s)) ||
          action.type == ControlType::keyboard ||
          action.type == ControlType::keyboard_state ||
          action.type == ControlType::text_input ||
@@ -88,12 +88,12 @@ RemoteInputDispatcher::Result RemoteInputDispatcher::Push(
   return Result::queued;
 }
 
-void RemoteInputDispatcher::Disconnect(const std::string& id) {
+void RemoteInputDispatcher::Disconnect(const std::string& id, bool reset_display) {
   std::lock_guard lock(mutex_);
   if (stopping_ || !connected_.erase(id)) return;
   last_pointer_sequence_.erase(id);
   QueueReleaseLocked(id);
-  if (connected_.empty() && reset_display_) {
+  if (reset_display && connected_.empty() && reset_display_) {
     RemoveResetsLocked();
     pending_.push_back(
         {{}, std::nullopt, Clock::now(), ItemKind::reset_display});

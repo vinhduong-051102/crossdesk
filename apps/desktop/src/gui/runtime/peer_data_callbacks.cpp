@@ -28,6 +28,9 @@
 #include "runtime/gui_runtime.h"
 #include "screen_capturer.h"
 #include "web_clipboard_protocol.h"
+#if defined(__linux__) && !defined(__OHOS__)
+#include "platform/linux/x11_greeter.h"
+#endif
 #ifdef __OHOS__
 #include "platform/harmony/input/system_shortcuts.h"
 #endif
@@ -44,41 +47,18 @@ namespace crossdesk {
 
 namespace {
 #if _WIN32
-constexpr uint32_t kSecureDesktopInputLogIntervalMs = 2000;
-
 bool BuildAbsoluteMousePosition(const std::vector<DisplayInfo>& displays,
                                 int display_index, float normalized_x,
                                 float normalized_y, POINT& point) {
-  if (display_index < 0 || display_index >= static_cast<int>(displays.size())) {
+  if (display_index < 0 || display_index >= static_cast<int>(displays.size()) ||
+      !std::isfinite(normalized_x) || !std::isfinite(normalized_y))
     return false;
-  }
 
-  const DisplayInfo &display = displays[display_index];
-  if (display.width <= 0 || display.height <= 0 ||
-      !std::isfinite(normalized_x) || !std::isfinite(normalized_y)) {
-    return false;
-  }
-
-  point.x = MouseDisplayCoordinate(normalized_x, display.left, display.width);
-  point.y = MouseDisplayCoordinate(normalized_y, display.top, display.height);
+  const auto bounds = GetWindowsInputDisplayBounds(displays[display_index]);
+  if (!bounds) return false;
+  point.x = MouseDisplayCoordinate(normalized_x, bounds->left, bounds->right - bounds->left);
+  point.y = MouseDisplayCoordinate(normalized_y, bounds->top, bounds->bottom - bounds->top);
   return true;
-}
-
-void LogSecureDesktopInputBlocked(uint32_t *last_tick, const char *side,
-                                  const char *stage) {
-  if (last_tick == nullptr) {
-    return;
-  }
-
-  const uint32_t now = static_cast<uint32_t>(SDL_GetTicks());
-  if (*last_tick != 0 && now - *last_tick < kSecureDesktopInputLogIntervalMs) {
-    return;
-  }
-
-  *last_tick = now;
-  LOG_WARN("{} secure-desktop input blocked, stage={}, normal SendInput path "
-           "cannot drive the Windows password UI",
-           side != nullptr ? side : "unknown", stage != nullptr ? stage : "");
 }
 
 #endif
@@ -141,6 +121,7 @@ void PeerEventHandler::OnReceiveDataBuffer(
       runtime->HandleDeviceTrustMessage(remote_id, handler, data, size)) return;
   const auto viewer = runtime->FindRemoteSession(remote_id);
   if (viewer && viewer->peer_events_.get() != handler) return;
+  if (viewer && size) viewer->stream_liveness_.Received();
 #ifdef _WIN32
   if (!viewer && IsFilePayload(source_id, data, size))
     runtime->CountEndpointPayload(remote_id, handler->endpoint_epoch_, false, false, size);
@@ -153,8 +134,7 @@ void PeerEventHandler::OnReceiveDataBuffer(
 #endif
     if (!trusted) return;
   }
-  // The service-owned host runs as SYSTEM. Do not expose filesystem or
-  // clipboard operations in that security context.
+  // A service host must not expose its filesystem or clipboard.
   if (runtime->unattended_host_ &&
       (source_id == runtime->file_label_ ||
        source_id == runtime->file_feedback_label_ ||
@@ -207,6 +187,9 @@ void PeerEventHandler::OnReceiveDataBuffer(
   if (json_str.find("\"automation\"") != std::string::npos) {
     const auto request = nlohmann::json::parse(json_str, nullptr, false);
     if (request.is_object() && request.value("type", nlohmann::json{}) == "automation") {
+#if defined(__linux__) && !defined(__OHOS__)
+      if (runtime->greeter_) return;
+#endif
       if (source_id == runtime->control_data_label_ && runtime->IsAuthorizedController(remote_id))
         runtime->HandleAutomation(remote_id, request);
       return;
@@ -306,6 +289,23 @@ void PeerEventHandler::OnReceiveDataBuffer(
       LOG_ERROR("Failed to parse RemoteAction JSON payload");
     return;
   }
+#if defined(__linux__) && !defined(__OHOS__)
+  if (runtime->greeter_) {
+    switch (remote_action.type) {
+      case ControlType::host_infomation:
+      case ControlType::video_settings:
+      case ControlType::mouse:
+      case ControlType::keyboard:
+      case ControlType::keyboard_state:
+      case ControlType::text_input:
+      case ControlType::display_id:
+      case ControlType::disconnect_lock_request:
+        break;
+      default:
+        return;
+    }
+  }
+#endif
 
   if (remote_action.type == ControlType::disconnect_lock_request) {
     if (!viewer && source_id == runtime->control_data_label_)
@@ -349,16 +349,33 @@ void PeerEventHandler::OnReceiveDataBuffer(
     return;
   }
 
+  const auto save_resolution = [&](gui_detail::RemoteSession& session,
+                                   const DisplayResolutionPreference& preference) {
+    const bool saved = runtime->remote_display_settings_.RememberResolution(
+        session.device_preference_key_, preference);
+    session.display_resolution_.ConfirmFixed(preference, saved);
+    if (!saved) LOG_WARN("Could not save remote display resolution");
+  };
   if (remote_action.type == ControlType::display_resolution_status) {
     if (auto props = runtime->FindRemoteSession(remote_id);
         props && source_id == props->control_data_label_ && !props->closing_ &&
         props->connection_status_ == MiniRtcConnectionConnected) {
       std::lock_guard lock(props->display_resolution_mutex_);
-      const auto confirmed = props->display_resolution_.Complete(
-          remote_action.resolution_change, std::move(remote_action.display_resolutions));
-      if (confirmed && !runtime->remote_display_settings_.RememberResolution(
-                           props->device_preference_key_, *confirmed))
-        LOG_WARN("Could not save remote display resolution");
+      auto& state = props->display_resolution_;
+      const auto& change = remote_action.resolution_change;
+      const auto* display = state.RequestedDisplay(change);
+      if (!display) {
+        LOG_WARN("Display resolution: ignoring stale reply request={} slot={}",
+                 change.request_id, change.display_id);
+        return;
+      }
+      const auto confirmed = state.Complete(change, remote_action.display_resolutions, SDL_GetTicks());
+      const auto* actual = FindResolutionDisplay(remote_action.display_resolutions, change);
+      LOG_INFO("Display resolution: reply request={} slot={} requested={}x{} accepted={} "
+               "present={} current={}x{} pending={}", change.request_id, change.display_id,
+               change.resolution.width, change.resolution.height, change.accepted, actual != nullptr,
+               actual ? actual->current.width : 0, actual ? actual->current.height : 0, display->pending);
+      if (confirmed) save_resolution(*props, *confirmed);
     }
     return;
   }
@@ -478,6 +495,9 @@ void PeerEventHandler::OnReceiveDataBuffer(
     return;
   }
   if (RemoteInputDispatcher::Accepts(remote_action)) {
+#if defined(__linux__) && !defined(__OHOS__)
+    if (runtime->greeter_ && !runtime->greeter_->Active()) return;
+#endif
     if (!runtime->IsAuthorizedController(remote_id)) return;
     if (remote_action.type == ControlType::touch_frame && source_id != runtime->mouse_label_) return;
     if (remote_action.type == ControlType::text_input &&
@@ -581,7 +601,8 @@ void PeerEventHandler::OnReceiveDataBuffer(
       runtime->clipboard_.SetFileSupport(remote_id, handler,
           remote_action.i.supports_file_clipboard && remote_action.i.file_clipboard_version == 2,
           info.supports_clipboard_folders,
-          info.supports_clipboard_images && info.supports_clipboard_write_ack);
+          info.supports_clipboard_images && info.supports_clipboard_write_ack,
+          info.supports_file_paste_request && info.supports_clipboard_write_ack);
     }
     bool is_client_mode = false;
     std::shared_ptr<GuiRuntime::RemoteSession> props;
@@ -596,14 +617,36 @@ void PeerEventHandler::OnReceiveDataBuffer(
 
     if (is_client_mode) {
       if (props && source_id == props->control_data_label_) {
+        if (json_str.find("\"wake_on_lan\"") != std::string::npos) {
+          const auto message = nlohmann::json::parse(json_str, nullptr, false);
+          const auto info = message.find("host_info");
+          if (info != message.end() && info->contains("wake_on_lan"))
+            runtime->wake_.Learn(runtime->config_center_->ActiveServer().Key(),
+                                 props->DeviceRecordId(), info->at("wake_on_lan"));
+        }
         std::lock_guard lock(props->display_resolution_mutex_);
-        props->display_resolution_.displays = std::move(remote_action.display_resolutions);
+        auto& state = props->display_resolution_;
+        for (const auto& confirmed : state.UpdateDisplays(
+                 std::move(remote_action.display_resolutions), SDL_GetTicks())) {
+          LOG_INFO("Display resolution: confirmed by host information, current={}x{}",
+                   confirmed.resolution.width, confirmed.resolution.height);
+          save_resolution(*props, confirmed);
+        }
       }
       if (props && source_id == props->control_data_label_) {
         std::lock_guard lock(props->remote_version_mutex_);
         props->remote_host_info_received_ = true;
         props->lock_on_disconnect_ = remote_action.lock_on_disconnect;
         props->other_controllers_connected_ = remote_action.other_controllers_connected;
+        props->fixed_display_ = remote_action.fixed_display;
+        if (const auto epoch = remote_action.capture_epoch) {
+          // Ignore repeated policy announcements. A fast login can go
+          // straight from greeter to desktop without the waiting message.
+          if (epoch != props->capture_epoch_ && (props->capture_epoch_ || *epoch == 0))
+            props->capture_state_ = GuiRuntime::RemoteSession::CaptureState::ResetPending;
+          props->capture_epoch_ = epoch;
+          props->capture_display_ = remote_action.active_display.value_or(-1);
+        }
         props->wayland_share_ended_ = remote_action.i.wayland_share_ended;
         props->display_windows_supported_ = remote_action.i.supports_display_windows;
         props->display_input_supported_ = remote_action.i.supports_display_input;
@@ -618,7 +661,9 @@ void PeerEventHandler::OnReceiveDataBuffer(
           layout_mode = KeyboardLayoutMode::PhysicalWithText;
           if (platform == HostPlatform::Linux) layout_mode = KeyboardLayoutMode::Text;
 #if defined(__linux__) && !defined(__OHOS__)
-          if (platform == HostPlatform::Windows) layout_mode = KeyboardLayoutMode::ImeFallback;
+          // Sending '?' as text bypasses the Windows IME. Forward Shift+/
+          // so the host can choose between full-width and ASCII punctuation.
+          if (platform == HostPlatform::Windows) layout_mode = KeyboardLayoutMode::Ime;
 #endif
         }
 #if defined(_WIN32) || (defined(__linux__) && !defined(__OHOS__))
@@ -637,7 +682,10 @@ void PeerEventHandler::OnReceiveDataBuffer(
         props->supports_text_input_ = remote_action.i.supports_text_input;
         props->keyboard_layout_mode_ = layout_mode;
         props->microphone_supported_ = remote_action.i.supports_microphone;
-        props->remote_platform_ = remote_action.i.platform;
+        if (props->remote_platform_ != platform) {
+          props->remote_platform_ = platform;
+          props->LoadKeyboardMapping(*runtime->config_center_);
+        }
         props->recent_platform_ = remote_action.i.platform;
         props->remote_app_version_ = IsValidAppVersion(remote_action.i.app_version)
                                         ? remote_action.i.app_version : "";
@@ -774,6 +822,9 @@ void PeerEventHandler::OnReceiveDataBuffer(
 
 InputOutcome GuiRuntime::ApplyRemoteInput(const std::string& remote_id,
                                   const RemoteAction& remote_action) {
+#if defined(__linux__) && !defined(__OHOS__)
+  if (greeter_ && !greeter_->Active()) return InputOutcome::ignored;
+#endif
   if (!IsAuthorizedController(remote_id)) return InputOutcome::ignored;
   if (remote_action.type == ControlType::mouse && remote_action.m.relative &&
       !HostSupportsRelativeMouse())
@@ -865,11 +916,10 @@ InputOutcome GuiRuntime::InjectRemoteMouse(const std::string& remote_id,
   if (locked) {
     const auto displays = devices_.display_info_list();
     if (display < 0 || display >= static_cast<int>(displays.size())) return InputOutcome::failed;
-    const auto& target = displays[display];
-    if (anchor.x >= target.left && anchor.x < target.right &&
-        anchor.y >= target.top && anchor.y < target.bottom) {
+    const auto target = GetWindowsInputDisplayBounds(displays[display]);
+    if (target && PtInRect(&*target, anchor)) {
       if (!std::isfinite(mouse.x) || !std::isfinite(mouse.y)) return InputOutcome::failed;
-      mouse = locked_mouse_motion_[remote_id].Translate(mouse, locked, target);
+      mouse = locked_mouse_motion_[remote_id].Translate(mouse, locked, *target);
       translated = true;
     }
   }
@@ -880,7 +930,7 @@ InputOutcome GuiRuntime::InjectRemoteMouse(const std::string& remote_id,
       return BuildAbsoluteMousePosition(devices_.display_info_list(), display,
                                         mouse.x, mouse.y, target);
     };
-    // A first click may activate a background VM. Avoid hit testing and
+    // A first click may activate a higher-integrity window. Avoid hit testing and
     // copying the display list on the ordinary mouse-move path.
     const bool has_target = mouse.flag != MouseFlag::move &&
                             (mouse.relative ? GetPhysicalCursorPos(&target) != FALSE
@@ -891,6 +941,7 @@ InputOutcome GuiRuntime::InjectRemoteMouse(const std::string& remote_id,
         [&] {
           return ShouldTryUserDesktopInput(windows_consent_ui_.load(),
                                            local_service_available_.load(),
+                                           WindowsInputKind::mouse,
                                            has_target ? &target : nullptr);
         },
         [&] {
@@ -946,13 +997,10 @@ InputOutcome GuiRuntime::InjectRemoteMouse(const std::string& remote_id,
             return {devices_.SendMouseCommand(remote_action, display)};
           return {sent, IsDesktopInputSetupPending(error)};
         });
-    if (!delivered && !response.empty()) {
-      LogSecureDesktopInputBlocked(&last_local_secure_input_block_log_tick_,
-                                   "local", WindowsInputStage().c_str());
+    if (!delivered && !response.empty() && ShouldLogWindowsInputFailure()) {
       LOG_WARN(
-          "Secure desktop mouse injection failed, x={}, y={}, wheel={}, "
-          "flag={}, response={}",
-          remote_action.m.x, remote_action.m.y, remote_action.m.s,
+          "Windows service mouse injection failed, stage={}, flag={}, response={}",
+          WindowsInputStage(),
           static_cast<int>(remote_action.m.flag), response);
     }
     return delivered ? InputOutcome::applied : InputOutcome::failed;

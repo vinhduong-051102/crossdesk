@@ -267,6 +267,35 @@ struct Mobile {
     }
   }
   @Builder
+  WakeEditor() {
+    Column({ space: 12 }) {
+      this.SheetHeader(tr("远程开机"), this.recentTitle() + ' · ' + this.recentId)
+      TextInput({ text: this.state.wakeMac, placeholder: 'MAC' })
+        .backgroundColor(this.theme.input).fontColor(this.theme.ink).enabled(!this.state.wakeBusy)
+        .onChange((value: string) => this.state.wakeMac = value)
+      TextInput({ text: this.state.wakeIp, placeholder: 'IPv4' })
+        .backgroundColor(this.theme.input).fontColor(this.theme.ink).enabled(!this.state.wakeBusy)
+        .onChange((value: string) => this.state.wakeIp = value)
+      if (!this.recentId.includes(':')) {
+        Text(tr("唤醒代理 ID（留空则本地发送）")).fontColor(this.theme.secondary).fontSize(14).width('100%')
+        TextInput({ text: this.state.wakeProxy, placeholder: 'ID' }).type(InputType.Number)
+          .backgroundColor(this.theme.input).fontColor(this.theme.ink).enabled(!this.state.wakeBusy)
+          .onChange((value: string) => this.state.wakeProxy = value)
+      }
+      Row() {
+        Text(tr("上线后自动连接")).fontSize(15).fontColor(this.theme.ink).layoutWeight(1)
+        Toggle({ type: ToggleType.Switch, isOn: this.state.wakeConnect }).enabled(!this.state.wakeBusy)
+          .onChange((value: boolean) => this.state.wakeConnect = value)
+      }.width('100%')
+      if (this.state.wakeStatus) { Text(this.state.wakeStatus).fontSize(14).fontColor(this.theme.secondary) }
+      if (!this.state.wakeBusy) {
+        MobilePrimaryButton({ label: tr("远程开机"), action: () => this.controller?.wake('start') })
+        this.Action(tr("保存"), () => this.controller?.wake('save'))
+      }
+      this.Action(tr("取消"), () => this.dismissModal())
+    }.padding(20).width('100%')
+  }
+  @Builder
   RecentFilterMenu() {
     Menu() {
       MenuItem({ content: tr("全部设备") }).selectIcon(true).selected(this.state.recentFilter === undefined)
@@ -297,7 +326,7 @@ struct Mobile {
         Button({ type: ButtonType.Normal }) {
           Row({ space: 2 }) {
             ForEach([0, 1, 2], () => {
-              Circle().width(2.5).height(2.5).fill($r('sys.color.font_primary'))
+              Row() {}.width(2.5).height(2.5).borderRadius(1.25).backgroundColor($r('sys.color.font_primary'))
             })
           }.width(26).height(17).justifyContent(FlexAlign.Center)
             .backgroundColor($r('sys.color.background_secondary'))
@@ -484,6 +513,10 @@ struct Mobile {
         this.SettingsToggle(tr("游戏模式"), this.state.gameMode, '', (value: boolean) => this.controller?.setGameMode(value))
         this.SettingsToggle(tr("原生触控"), this.state.nativeTouch, '', (value: boolean) => this.controller?.setNativeTouch(value))
       }.padding(12).width('100%').backgroundColor(this.theme.surface).borderRadius(26).border({ width: 0.5, color: this.theme.line })
+      this.SectionTitle(tr("键盘"))
+      Column() {
+        this.SettingsToggle(tr("点击输入框自动弹出键盘"), this.state.autoKeyboard, '', (value: boolean) => this.controller?.setAutoKeyboard(value))
+      }.padding(12).width('100%').backgroundColor(this.theme.surface).borderRadius(26).border({ width: 0.5, color: this.theme.line })
       Column() {
         this.SectionTitle(tr("光标贴边时画面行为"))
       }.width('100%').accessibilityGroup(true).accessibilityDescription(tr("双指滚动远程页面。放大后可用三指拖动画面。"))
@@ -515,7 +548,7 @@ struct Mobile {
       this.SectionTitle(tr("屏幕方向"))
       Column() {
         this.SettingsToggle(tr("自动旋转屏幕"), this.state.autoRotate,
-          tr("手机全屏会话中，开启后遵循系统旋转设置，关闭后锁定当前屏幕方向。"),
+          tr("手机全屏会话中，开启后画面随手机旋转，不受系统方向锁定影响。关闭后锁定当前方向。"),
           (value: boolean) => this.controller?.setAutoRotate(value))
       }.padding({ left: 16, right: 16, top: 4, bottom: 4 }).width('100%').backgroundColor(this.theme.surface)
         .borderRadius(26).border({ width: 0.5, color: this.theme.line })
@@ -1008,6 +1041,7 @@ struct Mobile {
               if (index === this.state.selectedDisplay) { MobileIcon({ name: 'check', iconExtent: 20, color: this.theme.blue }) }
             }.padding(14).width('100%')
           }.width('100%').padding(0).backgroundColor(index === this.state.selectedDisplay ? this.theme.selectedDisplay : this.theme.background).borderRadius(12)
+            .enabled(!this.state.displayFixed && (this.controller?.canSelectDisplay(index) ?? false))
             .onClick(() => this.controller?.selectDisplay(index))
         })
       }.padding(20).width('100%')
@@ -1016,6 +1050,8 @@ struct Mobile {
         .fontSize(17).fontWeight(600).fontColor(this.theme.ink).padding(20).width('100%').textAlign(TextAlign.Center)
       this.Rule()
       this.Action(tr("仅观看"), () => { this.dismissModal(); this.controller?.requestConnection(this.recentId, true); })
+      this.Rule()
+      this.Action(tr("远程开机"), () => this.controller?.openWake(this.recentDevice()))
       this.Rule()
       this.Action(tr("修改名称"), () => this.editRecent(false))
       this.Rule()
@@ -1030,6 +1066,8 @@ struct Mobile {
       this.Action(tr("删除记录"), () => this.state.modal = 'delete', true)
       this.Rule()
       this.Action(tr("取消"), () => this.dismissModal())
+    } else if (this.state.modal === 'wake') {
+      this.WakeEditor()
     } else if (this.state.modal === 'editConnection' || this.state.modal === 'editUnlock') {
       this.RecentPasswordEditor(this.state.modal === 'editUnlock')
     } else if (this.state.modal === 'disconnect') {

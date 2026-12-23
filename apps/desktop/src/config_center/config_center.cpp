@@ -40,6 +40,8 @@ struct ConfigCenter::IniStorage : CSimpleIniA {
   std::vector<StartingBitrateCorrection> invalid_start_bitrates;
   std::set<std::string> clipboard_disabled_devices;
   std::set<std::string> inverted_wheel_devices;
+  std::mutex mapping_mutex;
+  std::map<std::string, std::string> keyboard_mappings;
   nlohmann::json stream_window_sizes = nlohmann::json::object();
 };
 
@@ -338,19 +340,23 @@ int ConfigCenter::Load(LoadMode mode) {
 #endif
 #if defined(_WIN32) || defined(__APPLE__)
   // Older versions allowed both switches to be set. Display-off took precedence.
-  // Preserve the saved mode even if it is unavailable on this architecture.
-  // Switching to physical display-off requires the user's explicit selection.
+  // Never switch to display-off implicitly on Windows x86. On macOS 13, use
+  // a black cover for a profile that requests physical display isolation.
   auto privacy_mode = kPrivacyScreenModes[0];
-  if (ini_->GetBoolValue(section_, "privacy_display_off", false))
-    privacy_mode = PrivacyScreenMode::display_off;
-  else if (ini_->GetBoolValue(section_, "privacy_black_screen", false))
+  if (ini_->GetBoolValue(section_, "privacy_display_off", false)) {
+    privacy_mode = IsPrivacyScreenModeSupported(PrivacyScreenMode::display_off)
+                       ? PrivacyScreenMode::display_off : PrivacyScreenMode::black;
+  } else if (ini_->GetBoolValue(section_, "privacy_black_screen", false)) {
     privacy_mode = PrivacyScreenMode::black;
+  }
   privacy_screen_mode_.store(privacy_mode);
 #elif defined(__linux__) && !defined(__OHOS__)
   persist_config_migration |= ini_->Delete(section_, "privacy_black_screen");
   persist_config_migration |= ini_->Delete(section_, "privacy_display_off");
 #endif
   mute_local_audio_.store(ini_->GetBoolValue(section_, "mute_local_audio", false));
+  auto_switch_microphone_input_.store(
+      ini_->GetBoolValue(section_, "auto_switch_microphone_input", true));
 #ifdef _WIN32
   capture_all_audio_outputs_.store(ini_->GetBoolValue(section_, "capture_all_audio_outputs", false));
 #endif
@@ -379,6 +385,13 @@ int ConfigCenter::Load(LoadMode mode) {
   };
   ini_->clipboard_disabled_devices = read_devices("clipboard_disabled_devices");
   ini_->inverted_wheel_devices = read_devices("inverted_wheel_devices");
+  const auto profiles = nlohmann::json::parse(
+      ini_->GetValue(section_, "keyboard_mappings", "{}"), nullptr, false);
+  ini_->keyboard_mappings.clear();
+  if (profiles.is_object()) {
+    for (const auto& [scope, profile] : profiles.items())
+      if (profile.is_string()) ini_->keyboard_mappings.emplace(scope, profile.get<std::string>());
+  }
   swap_macos_ctrl_cmd_.store(
       ini_->GetBoolValue(section_, "swap_macos_ctrl_cmd", true));
 #ifdef _WIN32
@@ -531,6 +544,7 @@ int ConfigCenter::Save() {
   ini_->SetBoolValue(section_, "privacy_display_off", privacy_mode == PrivacyScreenMode::display_off);
 #endif
   ini_->SetBoolValue(section_, "mute_local_audio", mute_local_audio_.load());
+  ini_->SetBoolValue(section_, "auto_switch_microphone_input", AutoSwitchMicrophoneInput());
 #ifdef _WIN32
   ini_->SetBoolValue(section_, "capture_all_audio_outputs", capture_all_audio_outputs_.load());
 #endif
@@ -1017,8 +1031,13 @@ bool LegacyAutostartEnabled(const CSimpleIniA& ini) {
 }
 
 bool MigrateLoginEntry(bool restore_missing) {
+#if defined(__linux__) && !defined(__OHOS__)
+  platform::AutostartEntry entry;
+  return entry.Read("CrossDesk") && entry.Migrate("CrossDesk", restore_missing);
+#else
   return platform::MigrateLegacyAutostart("CrossDesk") &&
          (!restore_missing || IsAutostartEnabled("CrossDesk") || EnableAutostart("CrossDesk"));
+#endif
 }
 }  // namespace
 
@@ -1075,12 +1094,24 @@ int ConfigCenter::SetAutostart(bool enabled) {
   std::string error;
   return SetAutostart(enabled, error);
 #else
-  const bool previous = IsAutostartEnabled("CrossDesk");
   const auto configure = [](bool value) {
     return value ? EnableAutostart("CrossDesk") : DisableAutostart("CrossDesk");
   };
+#if defined(__linux__) && !defined(__OHOS__)
+  platform::AutostartEntry entry;
+  if (!entry.Read("CrossDesk")) return -1;
+  const bool previous = entry.Enabled();
+  const auto restore = [&] { return entry.Restore("CrossDesk"); };
+  const auto migrate = [&] { return entry.Migrate("CrossDesk"); };
+#else
+  const bool previous = IsAutostartEnabled("CrossDesk");
+  const auto restore = [&] { return configure(previous); };
+#ifdef __APPLE__
+  const auto migrate = [] { return platform::MigrateLegacyAutostart("CrossDesk"); };
+#endif
+#endif
 #if defined(__APPLE__) || (defined(__linux__) && !defined(__OHOS__))
-  if (enabled && previous && !platform::MigrateLegacyAutostart("CrossDesk")) {
+  if (enabled && previous && !migrate()) {
     LOG_ERROR("Failed to migrate the existing autostart entry");
     return -1;
   }
@@ -1091,10 +1122,19 @@ int ConfigCenter::SetAutostart(bool enabled) {
   }
   if (StoreValues({{"enable_autostart", enabled ? "true" : "false"},
                    {"autostart_tray_migrated", "true"}}) != 0) {
-    if (enabled != previous && !configure(previous))
+    if (enabled != previous && !restore())
       LOG_ERROR("Cannot restore autostart");
     return -1;
   }
+#if defined(__linux__) && !defined(__OHOS__)
+  if (enabled != previous && !platform::SetX11LoginAutostart(enabled)) {
+    LOG_ERROR("Could not configure X11 login access");
+    if (!restore() ||
+        StoreValues({{"enable_autostart", previous ? "true" : "false"}}) != 0)
+      LOG_ERROR("Cannot restore autostart after login service setup failed");
+    return -1;
+  }
+#endif
   enable_autostart_ = enabled;
   return 0;
 #endif
@@ -1190,6 +1230,14 @@ int ConfigCenter::SetTrustedDevicesOnly(bool enabled) {
 }
 bool ConfigCenter::IsTrustedDevicesOnly() const { return trusted_devices_only_.load(); }
 
+int ConfigCenter::SetAutoSwitchMicrophoneInput(bool enabled) {
+  if (AutoSwitchMicrophoneInput() == enabled) return 0;
+  if (StoreValues({{"auto_switch_microphone_input", enabled ? "true" : "false"}}) != 0)
+    return -1;
+  auto_switch_microphone_input_.store(enabled);
+  return 0;
+}
+
 int ConfigCenter::SetMuteLocalAudio(bool enabled) {
   if (mute_local_audio_.load() == enabled) return 0;
   if (StoreValues({{"mute_local_audio", enabled ? "true" : "false"}}) != 0) return -1;
@@ -1276,6 +1324,23 @@ int ConfigCenter::SetDeviceClipboardSyncEnabled(const std::string& device, bool 
   if (StoreValues({{"clipboard_disabled_devices", nlohmann::json(disabled).dump()}}) != 0)
     return -1;
   ini_->clipboard_disabled_devices = std::move(disabled);
+  return 0;
+}
+
+std::optional<std::string> ConfigCenter::KeyboardMapping(const std::string& scope) const {
+  std::lock_guard lock(ini_->mapping_mutex);
+  const auto it = ini_->keyboard_mappings.find(scope);
+  if (it == ini_->keyboard_mappings.end()) return std::nullopt;
+  return it->second;
+}
+
+int ConfigCenter::SetKeyboardMapping(const std::string& scope, std::optional<std::string> profile) {
+  std::lock_guard lock(ini_->mapping_mutex);
+  auto next = ini_->keyboard_mappings;
+  if (profile) next[scope] = *profile;
+  else next.erase(scope);
+  if (StoreValues({{"keyboard_mappings", nlohmann::json(next).dump()}}) != 0) return -1;
+  ini_->keyboard_mappings = std::move(next);
   return 0;
 }
 

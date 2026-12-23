@@ -42,12 +42,15 @@ class ClipboardFilePromise {
   const std::vector<Entry>& entries() const { return entries_; }
   void SetRequest(std::function<void()> request);
   bool Request();
+  std::shared_ptr<Files> ReadyFiles() const;
   // Background/native transfer threads only. Cancel always wakes waiters.
   std::shared_ptr<Files> Wait();
   std::shared_ptr<Files> WaitFor(std::chrono::milliseconds timeout);
   void Resolve(std::shared_ptr<Files> files);
   void Cancel();
   void Fail();
+  void ReportPasteFailure();
+  bool TakePasteFailure();
   bool failed() const;
   bool valid() const;
 
@@ -59,6 +62,7 @@ class ClipboardFilePromise {
   std::function<void()> request_;
   std::shared_ptr<Files> files_;
   bool requested_ = false, cancelled_ = false, failed_ = false;
+  bool paste_failed_ = false;
 };
 
 }  // namespace crossdesk

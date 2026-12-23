@@ -10,8 +10,6 @@ extern unsigned int fa_solid_900_ttf_len;
 #include "ui/model_update.h"
 #include "ui/ui_theme.h"
 #include "localization.h"
-#include "application/window_geometry.h"
-#include "application/window_presentation.h"
 #if defined(__APPLE__)
 #include "platform/window_drag.h"
 #elif defined(_WIN32)
@@ -20,8 +18,6 @@ extern unsigned int fa_solid_900_ttf_len;
 #endif
 #include <windows.h>
 #include "platform/windows/gui/stream_titlebar.h"
-#else
-#include <SDL3/SDL.h>
 #endif
 
 namespace crossdesk {
@@ -53,23 +49,22 @@ bool Matches(const std::string& text, const std::string& filter) {
       [](unsigned char a, unsigned char b) { return std::tolower(a) == std::tolower(b); }) != text.end();
 }
 }
-std::string FileBrowserWindow::Tr(const char* chinese, const char* english) const { return chinese_ ? chinese : english; }
+std::string FileBrowserWindow::Tr(const char* chinese, const char* english) const {
+  return language_ == 0 || language_ == 3 ? chinese : english;
+}
 FileBrowserWindow::FileBrowserWindow(FileTransferManager& transfers, std::string remote,
     bool controller, int language)
     : transfers_(transfers), remote_(std::move(remote)),
       connection_generation_(transfers_.browser().Generation(remote_)),
-      chinese_(language == 0 || language == 3) {
+      controller_(controller), language_(language) {
   transfers_.browser().TakeEvents(remote_);
   window_->window().window_handle().register_font_from_data(
       fa_solid_900_ttf, fa_solid_900_ttf_len);
   // Resolve the native frame at its final size while it is still hidden.
   // Otherwise show() applies the preferred size after we have centered it.
   window_->window().set_size(slint::LogicalSize({900, 620}));
-  window_->set_chinese(chinese_);
   UpdateActionLabels(language);
   SetPeerName("");
-  window_->set_local_role(S(controller ? Tr("控制端", "Controller") : Tr("被控端", "Host")));
-  window_->set_remote_role(S(controller ? Tr("被控端", "Host") : Tr("控制端", "Controller")));
   window_->set_local_entries(panes_[0].rows); window_->set_local_tree(panes_[0].tree);
   window_->set_remote_entries(panes_[1].rows); window_->set_remote_tree(panes_[1].tree);
   window_->set_tasks(tasks_);
@@ -211,8 +206,23 @@ void FileBrowserWindow::SetPeerName(const std::string& name) {
   if (window_->get_peer_name() != text) window_->set_peer_name(text);
 }
 void FileBrowserWindow::UpdateActionLabels(int language) {
+  language_ = language;
+  window_->set_chinese(language == 0 || language == 3);
+  const auto& controller = localization::Literal("控制端", language);
+  const auto& host = localization::Literal("被控端", language);
+  window_->set_local_role(S(controller_ ? controller : host));
+  window_->set_remote_role(S(controller_ ? host : controller));
+  window_->set_waiting_title(S(localization::Literal("等待控制端打开文件传输", language)));
+  window_->set_waiting_instruction(S(localization::Literal(
+      "请让控制端展开远控窗口的工具栏，点击文件夹按钮。", language)));
+  window_->set_waiting_detail(S(localization::Literal(
+      "本次连接只需打开一次，无需指定接收目录。", language)));
+  window_->set_waiting_status(S(localization::Literal("控制端打开文件传输后即可发送", language)));
+  window_->set_still_waiting_text(S(localization::Literal("控制端尚未打开文件传输", language)));
+  window_->set_refresh_controller_text(S(localization::Literal("刷新控制端目录", language)));
+  window_->set_retry_text(S(localization::Literal("重试", language)));
   window_->set_send_local_text(S(localization::Literal("发送到本机", language)));
-  window_->set_send_remote_text(S(localization::Literal("发送到远端", language)));
+  window_->set_send_remote_text(S(localization::Literal(controller_ ? "发送到远端" : "发送到控制端", language)));
   window_->set_clear_completed_text(S(localization::Literal("清除已完成", language)));
   window_->set_open_directory_text(S(localization::Literal("打开目录", language)));
 }
@@ -226,48 +236,6 @@ bool FileBrowserWindow::PresentsResult(uint32_t id,
   return task != history_.end() && task->second.status == status &&
       (window_->get_tasks_expanded() || dismissed_.count(id));
 }
-bool FileBrowserWindow::CenterOnScreen() {
-  auto& window = window_->window();
-  if (window.is_fullscreen() || window.is_maximized()) return true;
-#if defined(__APPLE__)
-  return CenterNativeWindowOnScreen(window.appkit_view());
-#elif defined(_WIN32)
-  const HWND hwnd = window.win32_hwnd();
-  if (!hwnd) return false;
-  MONITORINFO monitor{sizeof(MONITORINFO)};
-  RECT frame{};
-  if (!GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST), &monitor) ||
-      !GetWindowRect(hwnd, &frame)) return false;
-  const auto& bounds = monitor.rcWork;
-  const auto target = window_geometry::CenteredPosition(
-      {static_cast<int>(bounds.left), static_cast<int>(bounds.top),
-       static_cast<int>(bounds.right - bounds.left),
-       static_cast<int>(bounds.bottom - bounds.top)},
-      {static_cast<int>(frame.right - frame.left),
-       static_cast<int>(frame.bottom - frame.top)});
-  return SetWindowPos(hwnd, nullptr, target.x, target.y, 0, 0,
-      SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE) != 0;
-#else
-#if defined(__linux__) && !defined(__OHOS__)
-  // Native Wayland placement belongs to the compositor.
-  if (window.wayland_surface()) return true;
-#endif
-  const auto position = window.position();
-  const auto size = window.size();
-  if (!size.width || !size.height) return false;
-  const SDL_Point center{position.x + static_cast<int>(size.width / 2),
-                         position.y + static_cast<int>(size.height / 2)};
-  SDL_DisplayID display = SDL_GetDisplayForPoint(&center);
-  if (!display) display = SDL_GetPrimaryDisplay();
-  SDL_Rect bounds{};
-  if (!display || !SDL_GetDisplayUsableBounds(display, &bounds)) return false;
-  const auto target = window_geometry::CenteredPosition(
-      {bounds.x, bounds.y, bounds.w, bounds.h},
-      {static_cast<int>(size.width), static_cast<int>(size.height)});
-  window.set_position(slint::PhysicalPosition({target.x, target.y}));
-  return true;
-#endif
-}
 void FileBrowserWindow::Show(bool expand_tasks) {
   if (expand_tasks) window_->set_tasks_expanded(true);
   if (!Tick()) return;
@@ -277,7 +245,8 @@ void FileBrowserWindow::Show(bool expand_tasks) {
     show_pending_ = true;
     ShowWhenReady();
   }
-  if (!panes_[1].busy && !panes_[1].error.empty()) Navigate(true, panes_[1].path);
+  if (!panes_[1].busy && (window_->get_waiting_for_controller() || !panes_[1].error.empty()))
+    Navigate(true, panes_[1].path);
 }
 void FileBrowserWindow::ShowWhenReady() {
   if (!show_pending_ || !NativeWindowReady(window_->window())) return;
@@ -286,7 +255,16 @@ void FileBrowserWindow::ShowWhenReady() {
 #elif defined(_WIN32)
   ConfigureWindowsNativeTitlebar(window_);
 #endif
-  if (!CenterOnScreen()) return;
+  auto& window = window_->window();
+  if (!window.is_fullscreen() && !window.is_maximized()) {
+    const auto display = window_work_area::DisplayOf(window);
+    if (const auto area = window_work_area::Query(display, window.scale_factor())) {
+      auto size = window_work_area::CurrentSize(window);
+      if (size.width <= 0 || size.height <= 0) size = {900, 620};
+      fit_.Remember(display, *area);
+      fit_.Fit(window_, *area, size, &window);
+    }
+  }
   show_pending_ = false;
   window_->show();
 }
@@ -403,7 +381,8 @@ void FileBrowserWindow::UpdateTree(bool remote) {
   ui::UpdateModelRows(*pane.tree, std::move(rows));
 }
 bool FileBrowserWindow::TransferReady() const {
-  return window_->get_connected() && panes_[0].loaded && panes_[1].loaded &&
+  return window_->get_connected() && !window_->get_waiting_for_controller() &&
+      panes_[0].loaded && panes_[1].loaded &&
       !panes_[0].busy && !panes_[1].busy && panes_[0].error.empty() && panes_[1].error.empty() &&
       panes_[0].path != "@roots" && panes_[1].path != "@roots" &&
       std::string(window_->get_local_path()) == panes_[0].path &&
@@ -493,9 +472,9 @@ void FileBrowserWindow::Notice(const std::string& message, bool error) {
   window_->set_notice(S(message)); window_->set_notice_error(error);
 }
 std::string FileBrowserWindow::Error(const std::string& code) const {
-  if (code == "timeout") return Tr("远端未响应，请确认两端已更新至支持文件浏览的版本后重试。", "Peer did not respond. Update both ends to a version that supports file browsing, then retry.");
+  if (code == "timeout") return localization::Literal("远端响应超时，请检查连接后重试。", language_);
   if (code == "disconnected") return Tr("连接已断开，请重新连接后打开文件管理器。", "Disconnected. Reconnect and reopen the file manager.");
-  if (code == "browser_not_open") return Tr("请先在控制端打开本连接的文件管理器，再浏览控制端目录。", "Open this connection's file manager on the controller to enable browsing its folders.");
+  if (code == "browser_not_open") return localization::Literal("等待控制端打开文件传输", language_);
   if (code == "directory_unavailable") return Tr("无法打开目录，请检查路径和访问权限后刷新。", "Cannot open folder. Check the path and access permissions, then refresh.");
   if (code == "pagination_unsupported") return Tr("远端版本无法完整读取此目录，请更新远端后重试。", "Update the remote app to load every item in this folder.");
   if (code == "invalid_listing" || code == "listing_expired") return Tr("目录列表未能完整加载，请刷新重试。", "The folder listing could not be fully loaded. Refresh to retry.");
@@ -518,15 +497,17 @@ ui::BrowserTask FileBrowserWindow::TaskRow(const FileInfo& task) const {
   row.failed = task.status == Status::Failed;
   row.can_cancel = !task.batch && (task.status == Status::Queued || task.status == Status::Sending || task.status == Status::Receiving);
   row.progress = task.status == Status::Completed ? 1.f : task.file_size ? std::clamp(float(task.sent_bytes) / task.file_size, 0.f, 1.f) : 0.f;
-  const auto detail = Tr("已传输 ", "Transferred ") + Size(task.sent_bytes) +
-      (task.rate_bps ? "  ·  " + Size(task.rate_bps / 8) + "/s" : "");
-  row.detail = S(detail);
+  if (row.active)
+    row.detail = S(Tr("已传输 ", "Transferred ") + Size(task.sent_bytes) +
+        (task.rate_bps ? "  ·  " + Size(task.rate_bps / 8) + "/s" : ""));
   switch (task.status) {
     case Status::Queued: row.status = S(Tr("排队中", "Queued")); break;
     case Status::Sending: row.status = S(Tr("发送中 ", "Sending ") + std::to_string(int(row.progress * 100)) + "%"); break;
     case Status::Receiving: row.status = S(Tr("接收中 ", "Receiving ") + std::to_string(int(row.progress * 100)) + "%"); break;
     case Status::Completed: row.status = S(Tr("已完成", "Completed")); break;
-    case Status::Failed: row.status = S(Tr("失败 · 请重试", "Failed · Retry")); break;
+    case Status::Failed:
+      row.status = S(task.receiver_at_limit ? localization::failed[language_] : Tr("失败 · 请重试", "Failed · Retry"));
+      break;
     case Status::Cancelling: row.status = S(Tr("正在取消", "Cancelling")); break;
     case Status::Cancelled: row.status = S(Tr("已取消", "Cancelled")); break;
   }
@@ -541,6 +522,10 @@ ui::BrowserTask FileBrowserWindow::TaskRow(const FileInfo& task) const {
     row.detail = S(counts + " · " + Size(task.sent_bytes) + " / " + Size(task.file_size));
     if (!batch.error.empty()) row.detail = S(std::string(row.detail) + " · " + Error(batch.error));
     if (task.status == Status::Queued) row.status = S(Tr("正在准备", "Preparing"));
+  }
+  if (task.receiver_at_limit) {
+    const auto& reason = localization::file_receive_limit_reached[language_];
+    row.detail = S(task.batch ? reason + " · " + std::string(row.detail) : reason);
   }
   row.child = task.parent_id != 0;
   return row;
@@ -598,6 +583,11 @@ bool FileBrowserWindow::Tick() {
   const auto now = std::chrono::steady_clock::now();
   if (now < next_sync_) return true;
   next_sync_ = now + std::chrono::milliseconds(150);
+  auto& window = window_->window();
+  if (Visible() && !window.is_fullscreen() && !window.is_maximized()) {
+    if (const auto area = fit_.Changed(window))
+      fit_.Fit(window_, *area, window_work_area::CurrentSize(window));
+  }
   for (auto& event : transfers_.browser().TakeEvents(remote_)) {
     if (!event.id) {
       const bool ok = event.result.value("ok", false);
@@ -625,8 +615,16 @@ bool FileBrowserWindow::Tick() {
     }
     requests_.erase(found);
     if (!request.tree) pane.busy = false;
-    if (!event.result.value("ok", false)) {
-      pane.error = Error(event.result.value("error", "unknown"));
+    const bool ok = event.result.value("ok", false);
+    const auto error = ok ? std::string{} : event.result.value("error", "unknown");
+    if (request.remote && !request.tree) {
+      window_->set_waiting_for_controller(!controller_ && error == "browser_not_open");
+      window_->set_remote_timeout(error == "timeout");
+      if (error == "timeout") window_->set_retry_path(S(request.path));
+    }
+    if (!ok) {
+      pane.error = request.remote && !request.tree && window_->get_waiting_for_controller()
+          ? std::string{} : Error(error);
       if (request.tree) pane.expanded.erase(request.path);
     } else {
       try {
@@ -678,6 +676,11 @@ bool FileBrowserWindow::Tick() {
     }
     UpdatePane(request.remote); UpdateTree(request.remote);
   }
+  // Keep the local selection intact. Consume the notification only after
+  // the outstanding list reply, even if the two arrive out of order.
+  if (window_->get_waiting_for_controller() && !panes_[1].busy &&
+      transfers_.TakeBrowserReady(remote_, connection_generation_))
+    Navigate(true, panes_[1].path);
   UpdateTasks(now);
   if (!window_->get_drag_active() && refresh_at_ != std::chrono::steady_clock::time_point{} && now >= refresh_at_) {
     refresh_at_ = {};

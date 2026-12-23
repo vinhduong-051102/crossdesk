@@ -8,6 +8,7 @@
 #include <remote_action.h>
 #include <app_version.h>
 #include <stream_names.h>
+#include <system_audio_stream.h>
 #include <web_clipboard_protocol.h>
 #include <display_stream_id.h>
 #include <nlohmann/json.hpp>
@@ -25,10 +26,13 @@
 #include "microphone_input.h"
 #include <mobile_game_input.h>
 #include <mobile_game_layout.h>
+#include <mobile_keyboard_mapping.h>
 #include <mobile_id_proxy.h>
 #include <mobile_cursor_presentation.h>
+#include <mobile_focus_tap.h>
 #include "mobile_direct_connection.h"
 #include "../../../libs/controller/include/mobile_device_trust.h"
+#include "../../../libs/controller/include/mobile_wake.h"
 #include "mobile_windows_unlock.h"
 #include "file_transfer_session.h"
 #include <mobile_file_browser.h>
@@ -62,6 +66,7 @@ using android_controller::VideoPicture;
 void RenderVideo(Session* s, VideoPicture picture);
 struct CallbackContext { Session* owner; bool controller; };
 struct Session {
+  mobile_controller::MobileFocusTap focus_tap;
   jobject owner = nullptr;
   jmethodID event_method, audio_method, frame_method, cursor_method;
   mobile_controller::MobileMicrophone<android_controller::MicrophoneInput> microphone;
@@ -72,6 +77,7 @@ struct Session {
   CallbackContext identity_context{this, false}, controller_context{this, true};
   bool proxy_remote_session = false;
   std::string host, proxy, log_path, cache_directory, identity_login, controller_login, remote;
+  mobile_controller::MobileWake wake;
   std::unique_ptr<mobile_controller::DeviceTrustIdentity> trust;
   int port;
   std::atomic<bool> stopping{false};
@@ -156,6 +162,7 @@ struct Session {
     });
   }
   std::set<int> pressed_keys;
+  mobile_controller::MobileKeyboardMapping physical_keyboard;
   enum class ButtonState { up, absolute_down, relative_down };
   std::array<ButtonState, 3> buttons{};
   void TrackMouseButton(int flag, ButtonState down_state) {
@@ -277,7 +284,8 @@ void SignalMessage(const char* data, size_t size, void* user) {
       ctx->owner->Event(11, message);
     return;
   }
-  if (type == "announcements" || type == "announcements_changed") ctx->owner->Event(8, data, size);
+  if (type == "wake_device_result") ctx->owner->wake.Receive(std::string_view(data, size));
+  else if (type == "announcements" || type == "announcements_changed") ctx->owner->Event(8, data, size);
   else if (type == "presence" || type == "presence_update") {
     message["generation"] = generation;
     ctx->owner->Event(9, message);
@@ -344,8 +352,15 @@ void Data(const char* data, size_t size, const char* sender, size_t sender_size,
         if (sender) ctx->owner->microphone.Reply(std::string_view(sender, sender_size), action.microphone);
         return;
       }
-      const auto message = action.to_json();
-      ctx->owner->Event(4, message.data(), message.size());
+      if (action.type == ControlType::host_infomation) {
+        auto message = json::parse(action.to_json());
+        const auto offer = mobile_controller::MobileWake::Offer(std::string_view(data, size));
+        if (!offer.empty()) message["host_info"]["wake_on_lan"] = json::parse(offer);
+        s->Event(4, message);
+      } else {
+        const auto message = action.to_json();
+        s->Event(4, message.data(), message.size());
+      }
       FreeRemoteAction(action);
     }
   }
@@ -354,10 +369,10 @@ void Data(const char* data, size_t size, const char* sender, size_t sender_size,
 }
 void Audio(const char* data, size_t size, const char*, size_t,
            const char* stream, size_t stream_size, void* user) {
-  if (stream && std::string_view(stream, stream_size) == kMicrophoneStream) return;
+  if (!system_audio::IsSystemStream(stream, stream_size)) return;
   auto* ctx = static_cast<CallbackContext*>(user);
   auto* s = ctx->owner;
-  if (!ctx->controller || s->stopping || !data || !size || size > 23040) return;
+  if (!ctx->controller || s->stopping || !data || !system_audio::ValidPcmSize(size)) return;
   Environment scope;
   if (!scope.env) return;
   auto bytes = scope.env->NewByteArray(size);
@@ -468,7 +483,7 @@ MiniRtcParams Parameters(Session* s, bool controller) {
   p.video_content_type = MiniRtcVideoContentTypeScreenContent;
   p.video_quality = MiniRtcVideoQualityMedium;
   p.video_frame_rate = 30;
-  p.video_degradation_preference = MiniRtcVideoDegradationPreferenceBalanced;
+  p.video_degradation_preference = MiniRtcVideoDegradationPreferenceMaintainResolution;
   p.on_signal_status = Signal; p.on_connection_status = Connection;
   p.on_signal_message = SignalMessage;
   p.on_net_status_report = Network; p.on_receive_data_buffer = Data;
@@ -626,7 +641,7 @@ extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(nConnect)(
                                                  s->cache_directory.c_str());
   if (!s->controller) return false;
   MiniRtcSetDiagnosticDirectory(s->controller, (std::filesystem::path(s->log_path).parent_path() / "diagnostics").c_str());
-  MiniRtcAddAudioStream(s->controller, kAudioStream);
+  system_audio::Register(s->controller, kAudioStream);
   MiniRtcAddAudioStream(s->controller, kMicrophoneStream);
   MiniRtcAddDataStream(s->controller, kDataStream, false);
   for (const char* name : {kMouseStream, kKeyboardStream, kControlStream,
@@ -670,7 +685,7 @@ extern "C" JNIEXPORT void JNICALL JNI_METHOD(nReady)(JNIEnv* env, jclass, jlong 
   FreeRemoteAction(action);
 }
 extern "C" JNIEXPORT void JNICALL JNI_METHOD(nTouch)(
-    JNIEnv* env, jclass, jlong handle, jint display, jfloatArray values, jboolean pen) {
+    JNIEnv* env, jclass, jlong handle, jint display, jfloatArray values, jboolean pen, jint focus_request) {
   auto* session = From(handle);
   if (!session || !values) return;
   const int count = env->GetArrayLength(values);
@@ -686,13 +701,16 @@ extern "C" JNIEXPORT void JNICALL JNI_METHOD(nTouch)(
     if (pen) p.pen = PenSample{points[i+4], int(points[i+5]), int(points[i+6]), int(points[i+7])};
     frame.contacts.push_back(p);
   }
+  session->focus_tap.Observe(frame, focus_request);
   session->Send(kMouseStream, frame.to_json());
 }
 extern "C" JNIEXPORT void JNICALL JNI_METHOD(nPointer)(
-    JNIEnv*, jclass, jlong handle, jfloat x, jfloat y, jint flag, jint wheel) {
+    JNIEnv*, jclass, jlong handle, jfloat x, jfloat y, jint flag, jint wheel, jboolean compatibility_click, jint focus_request) {
   auto* s = From(handle); if (!s || flag < 0 || flag > 8) return;
   RemoteAction action{}; action.type = mouse;
   action.m = {std::clamp(x, 0.f, 1.f), std::clamp(y, 0.f, 1.f), wheel, static_cast<MouseFlag>(flag)};
+  action.mouse_click_compatibility = compatibility_click;
+  s->focus_tap.Observe(action, focus_request);
   s->game_pointer.x = action.m.x; s->game_pointer.y = action.m.y;
   s->NotePointerInput();
   s->TrackMouseButton(flag, Session::ButtonState::absolute_down);
@@ -721,13 +739,31 @@ extern "C" JNIEXPORT void JNICALL JNI_METHOD(nPointerRelative)(
   s->TrackMouseButton(flag, Session::ButtonState::relative_down);
   if (!s->GameHoldsMouseButton(flag)) s->Send(kMouseStream, message);
 }
-extern "C" JNIEXPORT void JNICALL JNI_METHOD(nKey)(JNIEnv*, jclass, jlong handle, jint key, jboolean down) {
-  auto* s = From(handle); if (!s) return;
+extern "C" JNIEXPORT jstring JNICALL JNI_METHOD(keyboardMapping)(JNIEnv* env, jclass, jstring request) {
+  const auto result = mobile_controller::UpdateKeyboardMapping(String(env, request));
+  return env->NewStringUTF(result.c_str());
+}
+
+static void SendKey(Session* s, int key, bool down) {
   RemoteAction action{}; action.type = keyboard;
   action.k = {static_cast<size_t>(key), 0, false, down ? key_down : key_up};
   if (down) s->pressed_keys.insert(key); else s->pressed_keys.erase(key);
   s->Send(kKeyboardStream, action.to_json());
 }
+extern "C" JNIEXPORT void JNICALL JNI_METHOD(nKey)(JNIEnv*, jclass, jlong handle, jint key, jboolean down) {
+  auto* s = From(handle); if (!s) return;
+  for (const auto& held : s->physical_keyboard.Held())
+    if (KeyChord::Family(held.key_value) == KeyChord::Family(key)) return;
+  SendKey(s, key, down);
+}
+
+extern "C" JNIEXPORT void JNICALL JNI_METHOD(nPhysicalKey)(
+    JNIEnv* env, jclass, jlong handle, jint key, jboolean down, jstring profile, jboolean swap) {
+  auto* s = From(handle); if (!s || key <= 0 || key > 255) return;
+  for (const auto& edge : s->physical_keyboard.Apply(key, down, String(env, profile), swap))
+    SendKey(s, edge.key.key_value, edge.down);
+}
+
 extern "C" JNIEXPORT void JNICALL JNI_METHOD(nText)(JNIEnv* env, jclass, jlong handle, jbyteArray bytes) {
   auto* s = From(handle); if (!s || !bytes) return;
   const auto size = env->GetArrayLength(bytes);
@@ -740,11 +776,12 @@ extern "C" JNIEXPORT void JNICALL JNI_METHOD(nText)(JNIEnv* env, jclass, jlong h
   s->Send(kKeyboardStream, action.to_json());
 }
 extern "C" JNIEXPORT void JNICALL JNI_METHOD(nControl)(
-    JNIEnv*, jclass, jlong handle, jint type, jint value) {
+    JNIEnv*, jclass, jlong handle, jint type, jint value, jboolean follow) {
   auto* s = From(handle); if (!s) return;
   RemoteAction action{};
-  if (type == display_id && value >= 0 && value < 8) {
+  if (type == display_id && value >= 0 && value < kMaxResolutionDisplays) {
     { std::lock_guard<std::mutex> lock(s->render_mutex); s->display = value; ++s->video_generation; s->renderer.Clear(); s->DetachDecoderSurface(); s->width = s->height = 0; }
+    if (follow) return;
     action.type = display_id; action.d = value;
   } else if (type == audio_capture) {
     action.type = audio_capture; action.a = value != 0;
@@ -833,6 +870,7 @@ extern "C" JNIEXPORT void JNICALL JNI_METHOD(nFileBrowser)(
 extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(nPumpFiles)(JNIEnv*, jclass, jlong handle) {
   auto* s = From(handle);
   if (!s || s->stopping) return false;
+  s->Send(kKeyboardStream, s->physical_keyboard.Heartbeat(s->game));
   s->browser.Tick();
   s->files.Pump();
   return s->files.Sending();
@@ -850,6 +888,20 @@ extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(nAnnouncementRequest)(
   if (!message.is_object() || !message.contains("type") ||
       !message["type"].is_string() || message["type"] != "announcements_list") return false;
   return MiniRtcSendSignalMessage(s->identity, bytes.data(), bytes.size()) == 0;
+}
+extern "C" JNIEXPORT jstring JNICALL JNI_METHOD(nWake)(
+    JNIEnv* env, jclass, jlong handle, jstring self, jstring command) {
+  auto* s = From(handle);
+  // The single RTC executor owns LAN requests across signaling reconnects.
+  // Only a live identity session can sign or receive a relay request.
+  static mobile_controller::MobileWake local;
+  if (s && s->stopping) s = nullptr;
+  auto& wake = s ? s->wake : local;
+  const auto result = wake.Run(String(env, command), String(env, self),
+      s ? s->trust.get() : nullptr, [s](const std::string& bytes) {
+        return s && s->identity && MiniRtcSendSignalMessage(s->identity, bytes.data(), bytes.size()) == 0;
+      });
+  return env->NewStringUTF(result.c_str());
 }
 extern "C" JNIEXPORT jboolean JNICALL JNI_METHOD(nPresenceRequest)(
     JNIEnv* env, jclass, jlong handle, jbyteArray data) {

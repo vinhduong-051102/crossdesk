@@ -9,12 +9,16 @@ import { image } from '@kit.ImageKit';
 import bridge from 'libcrossdesk.so';
 
 export interface SessionPreferences {
+  autoKeyboard?: boolean;
+  swapMacCtrlCmd?: boolean;
   relative: boolean; virtualMouseVisible: boolean; fixedMousePointer?: boolean; mouseBarFollowsPointer?: boolean;
   fixedPicture: boolean;
   gameMode: boolean; gameMouseVisible?: boolean; nativeTouch: boolean; autoRotate?: boolean; lockedLandscape?: boolean; invertWheel?: boolean;
-  videoPreference: number; defaultQuality: number; defaultRate: number;
+  videoPreference?: number; defaultQuality: number; defaultRate: number;
 }
+export interface WakeProfile { mac: string; ip: string; proxy?: string; }
 export interface RecentDevice {
+  wake?: WakeProfile;
   sessionPreferences?: SessionPreferences;
   id: string; name: string; alias: string; groups: string[];
   platform: string; remember: boolean; preview: string; credentialRef?: string; fingerprint?: string;
@@ -39,6 +43,7 @@ export class MobileStore {
   }
   text(key: string, fallback: string = ''): string { const value = this.data.getSync(key, fallback); return typeof value === 'string' ? value : fallback; }
   flag(key: string, fallback: boolean = false): boolean { const value = this.data.getSync(key, fallback); return typeof value === 'boolean' ? value : fallback; }
+  remove(key: string): void { this.data.deleteSync(key); this.data.flushSync(); }
   has(key: string): boolean { return this.data.hasSync(key); }
   setRotation(autoRotate: boolean, lockedLandscape: boolean): void {
     this.data.putSync('lockedLandscape', lockedLandscape);
@@ -51,6 +56,7 @@ export class MobileStore {
   number(key: string, fallback: number): number { const value = this.data.getSync(key, fallback); return typeof value === 'number' ? value : fallback; }
   put(key: string, value: string | number | boolean): void { this.data.putSync(key, value); this.data.flushSync(); }
   static scope(server: string, port: number): string { return `${server.trim().toLowerCase().replace(/\.$/, '')}:${port}`; }
+  static microphoneKey(scope: string, id: string): string { return `microphone:${JSON.stringify([scope, id])}`; }
   static async hash(value: string): Promise<string> {
     const md = cryptoFramework.createMd('SHA256'); await md.update({ data: new util.TextEncoder().encodeInto(value) });
     const digest = await md.digest(); return Array.from(digest.data).map((b: number) => b.toString(16).padStart(2, '0')).join('');
@@ -184,6 +190,7 @@ export class MobileStore {
     device.alias = previous?.alias ?? '';
     device.groups = previous?.groups ?? [];
     device.sessionPreferences = previous?.sessionPreferences;
+    device.wake = previous?.wake;
     if (device.name === device.id && previous) device.name = previous.name;
     const next = [device, ...old.filter((d: RecentDevice) => d.id !== device.id)].slice(0, 20);
     try {
@@ -207,6 +214,14 @@ export class MobileStore {
     device.sessionPreferences = settings;
     this.put(`recent:${scope}`, JSON.stringify(entries));
     return true;
+  }
+  wakeProfile(scope: string, id: string, profile: WakeProfile, learned: boolean): void {
+    const entries = this.recent(scope);
+    const device = entries.find((d: RecentDevice) => d.id === id);
+    if (!device || (learned && device.wake?.mac)) return;
+    device.wake = { mac: profile.mac, ip: profile.ip,
+      proxy: learned ? device.wake?.proxy : profile.proxy };
+    this.put('recent:' + scope, JSON.stringify(entries));
   }
   metadata(scope: string, id: string, name: string, platform: string): void {
     const entries = this.recent(scope);
@@ -237,6 +252,7 @@ export class MobileStore {
     this.revision(scope, id);
     const old = this.recent(scope), ref = old.find((d: RecentDevice) => d.id === id)?.credentialRef;
     this.put(`recent:${scope}`, JSON.stringify(old.filter((d: RecentDevice) => d.id !== id)));
+    this.remove(MobileStore.microphoneKey(scope, id));
     await this.removeSecret(MobileStore.windowsKey(scope, id));
     if (ref) await this.removeSecret(`domain-v1:${scope}:${id}:${ref}`);
     await this.removeSecret(`password:${scope}:${id}`);

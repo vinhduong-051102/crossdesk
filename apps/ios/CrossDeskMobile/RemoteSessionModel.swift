@@ -1,4 +1,5 @@
 import AVFoundation
+import Combine
 import CoreImage
 import CoreVideo
 import Foundation
@@ -143,6 +144,12 @@ struct MobileSessionPreferences: Codable {
         get { storedSwapCtrlAndCommand ?? false }
         set { storedSwapCtrlAndCommand = newValue }
     }
+    // Keep the Windows/Linux shortcut preference from silently changing Mac sessions.
+    private var storedSwapMacCtrlCmd: Bool?
+    var swapMacCtrlCmd: Bool {
+        get { storedSwapMacCtrlCmd ?? false }
+        set { storedSwapMacCtrlCmd = newValue }
+    }
     private static let orientationKey = "crossdesk.mobile.session-orientation"
     private var storedAutoRotate: Bool?
     private var storedOrientation: SessionOrientation?
@@ -162,7 +169,17 @@ struct MobileSessionPreferences: Codable {
     var fixedPicture = false
     var gameMode = false
     var nativeTouch = false
-    var videoAdaptationPolicy = VideoAdaptationPolicy.qualityPriority
+    private var storedAutoKeyboard: Bool?
+    var autoKeyboard: Bool {
+        get { storedAutoKeyboard ?? false }
+        set { storedAutoKeyboard = newValue }
+    }
+    // Profiles saved while adaptation was automatic omit this key.
+    private var videoAdaptationPolicy: VideoAdaptationPolicy?
+    var videoPreference: VideoAdaptationPolicy {
+        get { videoAdaptationPolicy ?? .qualityPriority }
+        set { videoAdaptationPolicy = newValue }
+    }
     var savedVideoQuality = -1
     var savedVideoRate = 30
 
@@ -185,11 +202,13 @@ struct MobileSessionPreferences: Codable {
                     storedMouseBarFollowsPointer: defaults.bool(forKey: "crossdesk.mobile.mouse-bar-follows-pointer"),
                     storedInvertWheel: defaults.bool(forKey: "crossdesk.mobile.invert-wheel"),
                     storedSwapCtrlAndCommand: defaults.bool(forKey: "crossdesk.mobile.swap-ctrl-command"),
+                    storedSwapMacCtrlCmd: defaults.bool(forKey: "crossdesk.mobile.swap-mac-ctrl-cmd"),
                     storedAutoRotate: defaults.object(forKey: "crossdesk.mobile.auto-rotate") as? Bool,
                     storedOrientation: defaults.string(forKey: orientationKey).flatMap(SessionOrientation.init(rawValue:)),
                     fixedPicture: defaults.bool(forKey: "crossdesk.mobile.fixed-picture"),
                     gameMode: defaults.bool(forKey: "crossdesk.mobile.game-mode"),
                     nativeTouch: defaults.bool(forKey: "crossdesk.mobile.native-touch"),
+                    storedAutoKeyboard: defaults.bool(forKey: "crossdesk.mobile.auto-keyboard"),
                     videoAdaptationPolicy: .saved,
                     savedVideoQuality: defaults.object(forKey: "crossdesk.mobile.video-quality") as? Int ?? -1,
                     savedVideoRate: RemoteVideoSettings.frameRates.contains(rate) ? rate : 30)
@@ -199,7 +218,7 @@ struct MobileSessionPreferences: Codable {
         let defaults = UserDefaults.standard
         let encoder = JSONEncoder()
         mouseControlMode.save()
-        videoAdaptationPolicy.save()
+        videoPreference.save()
         defaults.set(virtualMouseVisible, forKey: "crossdesk.mobile.virtual-mouse-visible")
         defaults.set(gameMouseVisible, forKey: "crossdesk.mobile.game-mouse-visible")
         defaults.set(statusOrbPlacement.flatMap { try? encoder.encode($0) }, forKey: Self.orbPlacementKey)
@@ -208,11 +227,13 @@ struct MobileSessionPreferences: Codable {
         defaults.set(mouseBarFollowsPointer, forKey: "crossdesk.mobile.mouse-bar-follows-pointer")
         defaults.set(invertWheel, forKey: "crossdesk.mobile.invert-wheel")
         defaults.set(swapCtrlAndCommand, forKey: "crossdesk.mobile.swap-ctrl-command")
+        defaults.set(swapMacCtrlCmd, forKey: "crossdesk.mobile.swap-mac-ctrl-cmd")
         defaults.set(orientation == .automatic, forKey: "crossdesk.mobile.auto-rotate")
         defaults.set(orientation.rawValue, forKey: Self.orientationKey)
         defaults.set(fixedPicture, forKey: "crossdesk.mobile.fixed-picture")
         defaults.set(gameMode, forKey: "crossdesk.mobile.game-mode")
         defaults.set(nativeTouch, forKey: "crossdesk.mobile.native-touch")
+        defaults.set(autoKeyboard, forKey: "crossdesk.mobile.auto-keyboard")
         defaults.set(savedVideoQuality, forKey: "crossdesk.mobile.video-quality")
         defaults.set(savedVideoRate, forKey: "crossdesk.mobile.video-frame-rate")
     }
@@ -324,7 +345,7 @@ private final class RemoteAudioPlayer {
     private let player = AVAudioPlayerNode()
     private var engine: AVAudioEngine?
     // Older iOS mixers require a Float32 player connection.
-    private let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 1)!
+    private let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2)!
     private let prebufferFrames: AVAudioFrameCount = 1_920 // 40 ms
     private let maxBufferedFrames: AVAudioFrameCount = 9_600 // 200 ms
     private var enabled = false
@@ -355,22 +376,25 @@ private final class RemoteAudioPlayer {
 
     // The bridge delivers owned PCM on the same queue as all playback controls.
     func enqueue(_ data: Data, receivedAt: TimeInterval) {
-        guard enabled, !data.isEmpty, data.count.isMultiple(of: MemoryLayout<Int16>.size),
-              let frames = AVAudioFrameCount(exactly: data.count / MemoryLayout<Int16>.size),
+        let bytesPerFrame = Int(format.channelCount) * MemoryLayout<Int16>.size
+        guard enabled, !data.isEmpty, data.count.isMultiple(of: bytesPerFrame),
+              let frames = AVAudioFrameCount(exactly: data.count / bytesPerFrame),
               frames <= maxBufferedFrames else { return }
         startEngineIfNeeded()
         // Activation or a route change may have held up this queue.
         guard engine?.isRunning == true,
               ProcessInfo.processInfo.systemUptime - receivedAt < Double(maxBufferedFrames) / format.sampleRate,
               let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames),
-              let samples = buffer.floatChannelData?[0] else { return }
+              let samples = buffer.floatChannelData else { return }
         if queuedFrames + frames > maxBufferedFrames { resetPlayout() }
         buffer.frameLength = frames
         data.withUnsafeBytes { bytes in
             for index in 0..<Int(frames) {
-                let sample = bytes.loadUnaligned(
-                    fromByteOffset: index * MemoryLayout<Int16>.size, as: Int16.self)
-                samples[index] = Float(sample) / 32_768.0
+                let offset = index * bytesPerFrame
+                let left = bytes.loadUnaligned(fromByteOffset: offset, as: Int16.self)
+                let right = bytes.loadUnaligned(fromByteOffset: offset + MemoryLayout<Int16>.size, as: Int16.self)
+                samples[0][index] = Float(left) / 32_768.0
+                samples[1][index] = Float(right) / 32_768.0
             }
         }
 
@@ -446,6 +470,22 @@ struct SignalServerConfiguration: Equatable {
         } else {
             UserDefaults.standard.removeObject(forKey: customServerKey)
         }
+    }
+}
+
+struct HardwareKeyMapping: Decodable {
+    let profile: String
+    let sources, targets: [String]
+    let selected, typing, shortcuts: [Int]
+    var preset: Int
+
+    static func load(_ profile: String, mac: Bool, swap: Bool = false,
+                     op: String = "", index: Int = -1, row: Int = -1) -> HardwareKeyMapping? {
+        let request: [String: Any] = ["profile": profile, "mac": mac, "swap": swap,
+                                      "op": op, "index": index, "row": row]
+        guard let data = try? JSONSerialization.data(withJSONObject: request) else { return nil }
+        let result = CrossDeskRTCBridge.keyboardMapping(String(decoding: data, as: UTF8.self))
+        return try? JSONDecoder().decode(Self.self, from: Data(result.utf8))
     }
 }
 
@@ -555,6 +595,8 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     @Published private(set) var displays: [String] = [NSLocalizedString("显示器 1", comment: "")]
     @Published private(set) var displaySizes: [CGSize] = []
     @Published var selectedDisplay = 0
+    @Published private(set) var displayFixed = false
+    private var captureEpoch = -1
     @Published var connectViewOnly = false
     @Published var viewOnly = false {
         didSet {
@@ -579,6 +621,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     @Published private(set) var microphoneRequest: UInt32 = 0
     @Published private(set) var microphoneSharing = false
     private var nextMicrophoneRequest: UInt32 = 0
+    private var microphoneRestorePending = false
     @Published var audioEnabled = true
     @Published private(set) var clipboardStatus = ""
     @Published private(set) var receivedClipboard = ""
@@ -590,7 +633,9 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     @Published private(set) var supportsNativePen = false
     @Published private(set) var supportsNativeTouch = false
     @Published private(set) var supportsRelativeMouse = false
+    @Published private(set) var supportsPreciseWheel = false
     @Published private(set) var supportsTextInput = false
+    @Published private(set) var prefersImeKeys = false
     @Published private(set) var controlStatus = ""
     let transfers: SessionTransfers
     let remoteFiles: RemoteFiles
@@ -603,17 +648,41 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     @Published private(set) var connectionFailureMessage: String?
     @Published private(set) var remoteUpdateMessage: String?
     @Published private(set) var remotePlatform: RemoteHostPlatform = .unknown
-    var canSwapCtrlAndCommand: Bool { remotePlatform == .windows || remotePlatform == .linux }
+    @Published private(set) var keyboardProfile = ""
+    private(set) var mappedTypingKeys = Set<Int>()
+    private(set) var mappedShortcuts = Set<Int>()
+
+    func keyboardMappingKey(device: Bool) -> String {
+        let prefix = "crossdesk.keyboard.\(remotePlatform.rawValue)"
+        return device ? prefix + "/" + history.account(for: activeRemoteID) : prefix
+    }
+
+    func reloadKeyboardMapping() {
+        let defaults = UserDefaults.standard
+        let profile = defaults.string(forKey: keyboardMappingKey(device: true))
+            ?? defaults.string(forKey: keyboardMappingKey(device: false)) ?? ""
+        guard keyboardProfile != profile else { return }
+        let mapping = HardwareKeyMapping.load(profile, mac: remotePlatform == .macos)
+        mappedTypingKeys = Set(mapping?.typing ?? [])
+        mappedShortcuts = Set(mapping?.shortcuts ?? [])
+        keyboardProfile = profile
+    }
+
+    var canSwapCtrlAndCommand: Bool { remotePlatform == .windows || remotePlatform == .linux || remotePlatform == .macos }
+    var swapCtrlAndCommand: Bool {
+        remotePlatform == .macos ? preferences.swapMacCtrlCmd : canSwapCtrlAndCommand && preferences.swapCtrlAndCommand
+    }
 
     let bridge: CrossDeskRTCBridge
     private let networkPath = NWPathMonitor()
-    let pictureInPicture = RemotePictureInPicture()
+    let pictureInPicture: RemotePictureInPicture
     let announcements = AnnouncementInbox()
     let appUpdates = AppUpdateChecker()
     private var appIsActive = false
     private var signalingResumePending = false
     private let audioPlayer: RemoteAudioPlayer
     private var activeRemoteID = ""
+    private var wakeOffer: WakeProfile?
     private var resolutionPreferenceKey = ""
     private(set) var remoteAppVersion = ""
     private var remoteHostInfoReceived = false
@@ -682,6 +751,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     override init() {
         let player = RemoteAudioPlayer()
         audioPlayer = player
+        pictureInPicture = RemotePictureInPicture(audioQueue: player.queue)
         let rtc = CrossDeskRTCBridge(audioQueue: player.queue, audioHandler: player.enqueue)
         bridge = rtc
         remoteFiles = RemoteFiles { [weak rtc] request in rtc?.browseFiles(request) }
@@ -892,7 +962,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         } else if signalConnected {
             signalStatus = NSLocalizedString("已连接服务器", comment: ""); signalHasError = false
         }
-        bridge.setVideoAdaptationPolicy(preferences.videoAdaptationPolicy.bridgeValue)
+        bridge.setVideoAdaptationPolicy(preferences.videoPreference.bridgeValue)
         bridge.configure(withSignalHost: configuration.host,
                          signalPort: configuration.signalPort, proxy: signalingProxy, full: proxyRemoteSession)
         return true
@@ -949,11 +1019,13 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         let device = devicePreferences(for: key)
         activeProfileKey = device == nil ? nil : key
         preferences = device ?? .global
-        bridge.setVideoAdaptationPolicy(preferences.videoAdaptationPolicy.bridgeValue)
+        bridge.setVideoAdaptationPolicy(preferences.videoPreference.bridgeValue)
         resetVideoSettings()
         cancelPresenceProbe()
         activeHistory = history
         activeRemoteID = identifier
+        wakeOffer = nil
+        microphoneRestorePending = appIsActive && !viewOnly
         resolutionPreferenceKey = RemoteDisplayResolutionStore.key(host: configuration.host,
             port: configuration.signalPort, remoteID: identifier)
         activeDisplayName = ""
@@ -1104,6 +1176,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         networkStatistics = RemoteNetworkStatistics()
         displays = [NSLocalizedString("显示器 1", comment: "")]
         displaySizes = []
+        cancelTextFocus()
         selectedDisplay = 0
         connectionStatus = NSLocalizedString("未连接", comment: "")
         audioPlayer.endSession()
@@ -1123,6 +1196,8 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     }
 
     private func resetRemoteHostInfo() {
+        displayFixed = false
+        captureEpoch = -1
         remoteFiles.reset()
         lockTimeout?.cancel()
         lockTimeout = nil
@@ -1139,10 +1214,15 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         remoteVersionCheckAttempted = false
         remoteAppVersion = ""
         remotePlatform = .unknown
+        keyboardProfile = ""
+        mappedTypingKeys.removeAll()
+        mappedShortcuts.removeAll()
         supportsNativeTouch = false
         supportsNativePen = false
         supportsRelativeMouse = false
+        supportsPreciseWheel = false
         supportsTextInput = false
+        prefersImeKeys = false
         keyboardInputStatus = ""
         remoteHostInfoReceived = false
         remoteUpdateMessage = nil
@@ -1356,6 +1436,13 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         recentConnections.map(\.remoteID).filter { !$0.contains(":") }
     }
 
+    func refreshAfterWake(_ id: String) {
+        guard !id.contains(":") else { return }
+        recentConnectionPresence[id] = nil
+        presenceUpdatedAt[id] = nil
+        refreshRecentConnectionPresence()
+    }
+
     private func refreshRecentConnectionPresence() {
         guard hasNetworkConsent, signalConnected, presenceIsForeground else { return }
         lastPresenceRefreshAt = presenceClock.now
@@ -1464,6 +1551,26 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         }
     }
 
+    func rtcBridge(_ bridge: CrossDeskRTCBridge, didReceiveWakeOffer data: Data) {
+        guard activeHistory == history, !activeRemoteID.isEmpty,
+              var offer = try? JSONDecoder().decode(WakeProfile.self, from: data) else { return }
+        wakeOffer = offer
+        guard connectionRecorded, let index = recentConnections.firstIndex(where: { $0.id == activeRemoteID }),
+              recentConnections[index].wake?.mac.isEmpty != false else { return }
+        offer.proxy = recentConnections[index].wake?.proxy
+        recentConnections[index].wake = offer
+        history.save(recentConnections)
+    }
+
+    func saveWake(_ profile: WakeProfile, for id: String, in scope: ConnectionHistory) -> Bool {
+        guard scope == history, let index = recentConnections.firstIndex(where: { $0.id == id }) else { return false }
+        var updated = recentConnections
+        updated[index].wake = profile
+        guard history.save(updated) else { return false }
+        recentConnections = updated
+        return true
+    }
+
     func editRecentConnection(_ id: String, alias: String? = nil, groups: [String]? = nil) {
         guard let index = recentConnections.firstIndex(where: { $0.id == id }) else { return }
         if let alias {
@@ -1556,6 +1663,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         presenceUpdatedAt.removeValue(forKey: connection.remoteID)
         history.save(recentConnections)
         if let key = profileKey(for: connection.id) { removeDevicePreferences(for: key) }
+        UserDefaults.standard.removeObject(forKey: history.microphoneKey(for: connection.id))
         pendingCaptures.removeValue(forKey: history.account(for: connection.id))
         if activeRemoteID == connection.id { shouldCaptureThumbnail = false }
         RecentConnectionStore.removeThumbnail(named: history.thumbnailName(for: connection.id))
@@ -1588,6 +1696,11 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
             alias: previous?.alias ?? "",
             groups: previous?.groups ?? []
         )
+        connection.wake = previous?.wake
+        if var offer = wakeOffer, connection.wake?.mac.isEmpty != false {
+            offer.proxy = connection.wake?.proxy
+            connection.wake = offer
+        }
         connection.usesLegacyPassword = previous?.usesLegacyPassword
         connection.credentialRef = ref
         connection.fingerprint = domain && remembered ? verifiedHostKey : nil
@@ -1638,15 +1751,27 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         }
     }
 
+    func canSelectDisplay(_ index: Int) -> Bool {
+        guard !displayFixed, displays.indices.contains(index), index < 32 else { return false }
+        guard remotePlatform == .linux, displaySizes.indices.contains(index) else { return true }
+        return displaySizes[index].width > 0 && displaySizes[index].height > 0
+    }
+
     func selectDisplay(_ index: Int) {
-        guard displays.indices.contains(index) else { return }
+        guard canSelectDisplay(index) else { return }
+        applyDisplay(index, follow: false)
+    }
+
+    private func applyDisplay(_ index: Int, follow: Bool) {
+        cancelTextFocus()
         selectedDisplay = index
         networkStatistics.resetVideo()
         setVideoFrame(nil)
         resetRemoteCursorState()
-        bridge.switch(toDisplay: index)
+        if follow { bridge.followDisplay(index) }
+        else { bridge.switch(toDisplay: index) }
         cancelVideoRecovery()
-        scheduleVideoRecovery()
+        if captureEpoch != 0 { scheduleVideoRecovery() }
     }
 
     var canChangeVideoSettings: Bool {
@@ -1712,6 +1837,33 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         }
     }
 
+    let editableFieldTapped = PassthroughSubject<Void, Never>()
+    private var focusSequence: UInt32 = 0
+    private var pendingFocus: UInt32 = 0
+    private var focusDeadline: TimeInterval = 0
+
+    func cancelTextFocus() { pendingFocus = 0 }
+
+    func focusRequest(release: Bool) -> UInt32 {
+        cancelTextFocus()
+        guard release, bridge.supportsTextFocus, preferences.autoKeyboard,
+              !preferences.gameMode, !viewOnly, isConnected else { return 0 }
+        focusSequence = focusSequence == .max ? 1 : focusSequence + 1
+        pendingFocus = focusSequence
+        focusDeadline = ProcessInfo.processInfo.systemUptime + 2.3
+        return pendingFocus
+    }
+
+    func rtcBridge(_ bridge: CrossDeskRTCBridge, textFocusRequest request: UInt32,
+                   display: Int, editable: Bool) {
+        guard request != 0, request == pendingFocus else { return }
+        cancelTextFocus()
+        guard editable, display == selectedDisplay, bridge.supportsTextFocus, isConnected, !viewOnly,
+              preferences.autoKeyboard, !preferences.gameMode,
+              ProcessInfo.processInfo.systemUptime <= focusDeadline else { return }
+        editableFieldTapped.send(())
+    }
+
     func rtcBridge(_ bridge: CrossDeskRTCBridge, didReceiveDisplayResolutions message: Data) {
         // Host information can arrive before the connection-state callback.
         // The bridge already rejects callbacks from previous sessions.
@@ -1741,7 +1893,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         videoSettingsTimeoutTask?.cancel()
         videoSettingsTimeoutTask = nil
         videoSettings = RemoteVideoSettingsState(
-            preference: preferences.videoAdaptationPolicy.bridgeValue.rawValue, recommended: recommendedVideoQuality,
+            preference: preferences.videoPreference.bridgeValue.rawValue, recommended: recommendedVideoQuality,
             savedQuality: preferences.savedVideoQuality, savedRate: preferences.savedVideoRate)
     }
 
@@ -1758,7 +1910,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
                 if fields.contains(.frameRate) { value.savedVideoRate = frameRate }
                 if fields.contains(.preference),
                    let policy = VideoAdaptationPolicy.allCases.first(where: { $0.bridgeValue.rawValue == preference }) {
-                    value.videoAdaptationPolicy = policy
+                    value.videoPreference = policy
                 }
             }
         }
@@ -1783,7 +1935,21 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         if hasNetworkConsent && isConnected { bridge.setAudioEnabled(listening) }
     }
 
+    private var microphoneIdentity: String {
+        activeRemoteID.contains(":") ? verifiedHostKey : activeRemoteID
+    }
+
+    private func restoreMicrophoneIfReady() {
+        guard microphoneRestorePending, isConnected, supportsMicrophone else { return }
+        microphoneRestorePending = false
+        guard let activeHistory, !microphoneIdentity.isEmpty,
+              UserDefaults.standard.string(forKey: activeHistory.microphoneKey(for: activeRemoteID)) == microphoneIdentity,
+              AVAudioSession.sharedInstance().recordPermission == .granted else { return }
+        startMicrophone()
+    }
+
     private func stopMicrophone() {
+        microphoneRestorePending = false
         guard microphoneRequest != 0 else { return }
         microphoneRequest = 0
         microphoneSharing = false
@@ -1791,8 +1957,19 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
     }
 
     func toggleMicrophone() {
-        if microphoneRequest != 0 { stopMicrophone(); return }
-        guard appIsActive, hasNetworkConsent, isConnected, !viewOnly, supportsMicrophone else { return }
+        if microphoneRequest != 0 {
+            stopMicrophone()
+            if let activeHistory {
+                UserDefaults.standard.removeObject(forKey: activeHistory.microphoneKey(for: activeRemoteID))
+            }
+            return
+        }
+        startMicrophone()
+    }
+
+    private func startMicrophone() {
+        guard microphoneRequest == 0, appIsActive, hasNetworkConsent, isConnected, !viewOnly, supportsMicrophone else { return }
+        microphoneRestorePending = false
         nextMicrophoneRequest = nextMicrophoneRequest == .max ? 1 : nextMicrophoneRequest + 1
         let request = nextMicrophoneRequest
         microphoneRequest = request
@@ -1812,8 +1989,11 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
 
     func rtcBridge(_ bridge: CrossDeskRTCBridge, microphoneRequest request: UInt32,
                    sharing: Bool, error: String) {
-        guard request == microphoneRequest else { return }
+        guard request != 0, request == microphoneRequest else { return }
         microphoneSharing = sharing
+        if sharing, let activeHistory, !microphoneIdentity.isEmpty {
+            UserDefaults.standard.set(microphoneIdentity, forKey: activeHistory.microphoneKey(for: activeRemoteID))
+        }
         if !sharing { microphoneRequest = 0 }
         if !error.isEmpty { controlStatus = NSLocalizedString(error, comment: "") }
     }
@@ -1998,8 +2178,10 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         return true
     }
 
-    func sendScroll(x: Float, y: Float, deltaX: Int, deltaY: Int) {
-        bridge.sendScrollX(x, y: y, deltaX: deltaX, deltaY: preferences.invertWheel ? -deltaY : deltaY)
+    func sendScroll(x: Float, y: Float, delta: RemoteScrollDelta) {
+        let invert = delta.vertical && preferences.invertWheel
+        bridge.sendScrollX(x, y: y, vertical: delta.vertical,
+                           amount: invert ? -delta.amount : delta.amount, precise: delta.precise)
     }
 
     func sendKeyStroke(_ keyCode: UInt) {
@@ -2031,7 +2213,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
 
     func sendKeyState(_ keyCode: UInt, isDown: Bool) {
         guard hasNetworkConsent, isConnected, !viewOnly else { return }
-        bridge.sendWindowsKeyCode(keyCode, isDown: isDown)
+        bridge.sendWindowsKeyCode(keyCode, isDown: isDown, profile: keyboardProfile, swap: swapCtrlAndCommand)
     }
 
     func rtcBridge(_ bridge: CrossDeskRTCBridge, didChangeIdentityStorageError hasError: Bool) {
@@ -2104,6 +2286,7 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
             if videoSettings.requestID == 0 { updateVideoSettings() }
             checkRemoteVersionIfNeeded()
             recordSuccessfulConnectionIfNeeded()
+            restoreMicrophoneIfReady()
             presentWindowsUnlockIfReady()
             updateAudioPlayback()
             AppOrientation.setSessionOrientation(preferences.orientation)
@@ -2254,17 +2437,20 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
                    platform: String,
                    displayNames remoteDisplayNames: [String],
                    displaySizes remoteDisplaySizes: [NSValue],
+                   activeDisplay: Int, displayFixed: Bool, captureEpoch: Int,
                    supportsVideoSettings: Bool, supportsHighFrameRate: Bool,
-                   supportsTextInput: Bool, supportsRelativeMouse: Bool, supportsNativeTouch: Bool,
+                   supportsTextInput: Bool, prefersImeKeys: NSNumber?,
+                   supportsRelativeMouse: Bool, supportsPreciseWheel: Bool, supportsNativeTouch: Bool,
                    supportsNativePen: Bool, supportsMicrophone: Bool, lockOnDisconnect: NSNumber?,
                    otherControllersConnected: Bool) {
         self.lockOnDisconnect = lockOnDisconnect?.boolValue
         self.otherControllersConnected = otherControllersConnected
         self.supportsMicrophone = supportsMicrophone
-        if !supportsMicrophone { stopMicrophone() }
+        if !supportsMicrophone && microphoneRequest != 0 { stopMicrophone() }
         self.supportsNativePen = supportsNativePen
         self.supportsNativeTouch = supportsNativeTouch
         self.supportsRelativeMouse = supportsRelativeMouse
+        self.supportsPreciseWheel = supportsPreciseWheel
         self.supportsTextInput = supportsTextInput
         let previouslySupported = videoSettings.supported
         videoSettings.setSupported(supportsVideoSettings, highFrameRate: supportsHighFrameRate)
@@ -2274,22 +2460,40 @@ final class RemoteSessionModel: NSObject, ObservableObject, CrossDeskRTCBridgeDe
         } else if !previouslySupported {
             updateVideoSettings()
         }
+        let firstHostInfo = !remoteHostInfoReceived
         remoteHostInfoReceived = true
         // The initial audio request can precede host admission.
         updateAudioPlayback()
         remoteAppVersion = appVersion
         remotePlatform = RemoteHostPlatform(rawValue: platform) ?? .unknown
+        restoreMicrophoneIfReady()
+        reloadKeyboardMapping()
+        self.prefersImeKeys = remotePlatform == .windows ||
+            (remotePlatform == .macos && (prefersImeKeys?.boolValue ?? true))
         checkRemoteVersionIfNeeded()
         updateActiveConnectionHostInfo(hostName)
         let names = remoteDisplayNames.enumerated().map { index, displayName in
             let name = displayName.trimmingCharacters(in: .whitespacesAndNewlines)
             return name.isEmpty ? String(format: NSLocalizedString("显示器 %1$@", comment: ""), String(describing: index + 1)) : name
         }
-        if !names.isEmpty {
+        // A Mac also sends host information on input method changes.
+        // Keep the current video stream when the displays have not changed.
+        let sizes = remoteDisplaySizes.map(\.cgSizeValue)
+        let changed = firstHostInfo || names != displays || sizes != displaySizes
+        let newCapture = self.captureEpoch != captureEpoch
+        self.captureEpoch = captureEpoch
+        self.displayFixed = displayFixed
+        if !names.isEmpty && changed {
             displays = names
-            displaySizes = remoteDisplaySizes.map(\.cgSizeValue)
-            selectedDisplay = min(selectedDisplay, names.count - 1)
-            bridge.switch(toDisplay: selectedDisplay)
+            displaySizes = sizes
+        }
+        if names.indices.contains(activeDisplay), activeDisplay < 32 {
+            if activeDisplay != selectedDisplay || newCapture {
+                applyDisplay(activeDisplay, follow: true)
+            }
+        } else if !names.isEmpty && changed {
+            let index = min(selectedDisplay, names.count - 1)
+            if canSelectDisplay(index) { selectDisplay(index) }
         }
     }
 

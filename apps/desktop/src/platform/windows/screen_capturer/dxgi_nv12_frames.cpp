@@ -5,8 +5,10 @@
 #include <libyuv.h>
 
 #include <algorithm>
+#include <chrono>
 #include <utility>
 
+#include "capture_frame_pacer.h"
 #include "rd_log.h"
 
 namespace crossdesk {
@@ -164,7 +166,10 @@ int DxgiNv12Frame::Readback(void* owner, uint8_t* destination, size_t size) {
   const size_t pixels = static_cast<size_t>(w) * h;
   if (!destination || size < pixels + pixels / 2) return -1;
   if (slot.feedback_) slot.feedback_->RequestCpuFrames();
-  std::lock_guard lock(slot.readback_mutex_);
+  // A software fallback can receive an already queued GPU frame. Bound
+  // contention and GPU readiness together, including concurrent viewers.
+  using Clock = std::chrono::steady_clock;
+  const auto deadline = Clock::now() + std::chrono::milliseconds(16);
   const auto failed = [&](HRESULT hr) {
     if (slot.readback_failures_->fetch_add(1, std::memory_order_relaxed) + 1 ==
         kReadbackFailureLimit) {
@@ -173,6 +178,8 @@ int DxgiNv12Frame::Readback(void* owner, uint8_t* destination, size_t size) {
     }
     return -1;
   };
+  std::unique_lock lock(slot.readback_mutex_, deadline);
+  if (!lock) return failed(DXGI_ERROR_WAS_STILL_DRAWING);
   ComPtr<ID3D11Device> device;
   ComPtr<ID3D11DeviceContext> context;
   slot.texture_->GetDevice(&device);
@@ -186,14 +193,39 @@ int DxgiNv12Frame::Readback(void* owner, uint8_t* destination, size_t size) {
     const HRESULT hr = device->CreateTexture2D(&desc, nullptr, &slot.staging_);
     if (FAILED(hr)) return failed(hr);
   }
-  HRESULT hr = slot.key_->AcquireSync(0, 100);
-  if (hr != S_OK) return failed(hr);
-  context->CopyResource(slot.staging_.Get(), slot.texture_.Get());
-  hr = slot.key_->ReleaseSync(0);
-  if (FAILED(hr)) return failed(hr);
+  // A retained frame is immutable. Retrying Map on the same copy lets a
+  // slow transfer finish even when every new copy would exceed the budget.
+  HRESULT hr;
+  if (!slot.staging_copy_submitted_) {
+    const auto remaining =
+        std::chrono::duration_cast<std::chrono::milliseconds>(deadline - Clock::now());
+    if (remaining.count() < 0) return failed(DXGI_ERROR_WAS_STILL_DRAWING);
+    hr = slot.key_->AcquireSync(0, static_cast<DWORD>(remaining.count()));
+    if (hr != S_OK) return failed(hr);
+    context->CopyResource(slot.staging_.Get(), slot.texture_.Get());
+    hr = slot.key_->ReleaseSync(0);
+    if (FAILED(hr)) return failed(hr);
+    slot.staging_copy_submitted_ = true;
+  }
   D3D11_MAPPED_SUBRESOURCE map{};
-  hr = context->Map(slot.staging_.Get(), 0, D3D11_MAP_READ, 0, &map);
-  if (FAILED(hr)) return failed(hr);
+  for (bool flush = true;; flush = false) {
+    hr = context->Map(slot.staging_.Get(), 0, D3D11_MAP_READ,
+                      D3D11_MAP_FLAG_DO_NOT_WAIT, &map);
+    if (hr != DXGI_ERROR_WAS_STILL_DRAWING) break;
+    // Submit the copy even if the first poll already exhausted the budget.
+    if (flush) context->Flush();
+    if (Clock::now() >= deadline) return failed(hr);
+    if (!flush) {
+      // Sleep(1) can consume the entire budget at the default Windows tick.
+      thread_local CaptureFramePacer poll;
+      poll.WaitUntil((std::min)(deadline, Clock::now() + std::chrono::microseconds(500)));
+    }
+  }
+  if (FAILED(hr)) {
+    slot.staging_copy_submitted_ = false;
+    slot.staging_.Reset();
+    return failed(hr);
+  }
   const auto* y = static_cast<const uint8_t*>(map.pData);
   const int result = libyuv::NV12Copy(
       y, map.RowPitch, y + size_t(map.RowPitch) * h, map.RowPitch, destination,
@@ -420,8 +452,19 @@ ComPtr<DxgiNv12Frame> DxgiNv12Frames::Convert(ID3D11Texture2D* texture,
     }
     // Only the pool's reference remains when all asynchronous consumers are
     // done.
-    if (slot->refs_.load() != 1 || slot->output_key_->AcquireSync(0, 0) != S_OK)
-      continue;
+    if (slot->refs_.load() != 1) continue;
+    const HRESULT acquired = slot->output_key_->AcquireSync(0, 0);
+    if (acquired == WAIT_TIMEOUT) continue;
+    if (acquired != S_OK) {
+      // A failed or abandoned mutex can leave the shared surface unusable.
+      // Fall back to CPU conversion as on a failed ReleaseSync.
+      disabled_ = true;
+      LOG_WARN("DXGI: acquiring the shared NV12 surface failed ({:#x}); using CPU conversion",
+               static_cast<unsigned>(acquired));
+      return {};
+    }
+    // The pool owns the slot exclusively until the new frame is published.
+    slot->staging_copy_submitted_ = false;
     const HRESULT blt = ProcessFrame(texture, *slot.Get());
     const HRESULT released = slot->output_key_->ReleaseSync(0);
     if (FAILED(blt) || FAILED(released)) {

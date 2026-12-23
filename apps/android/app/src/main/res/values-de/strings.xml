@@ -9,6 +9,7 @@
     <string name="text_6d6d42a095b85441" formatted="false">"Belegung physischer Tasten"</string>
     <string name="text_176b1211c8266faa" formatted="false">"Rechte Strg-Taste als entfernte Win-Taste"</string>
     <string name="text_24e36f654faffb9c" formatted="false">"Alt+Feststelltaste als entferntes Alt+Tab"</string>
+    <string name="text_50d535f74dfbb0a6" formatted="false">"Maustaste „Zurück“ als Rechtsklick am Remote-PC"</string>
     <string name="text_b0fe210aea1da5ec" formatted="false">"Nur physische Tasten, die bei der Fernsteuerung im Vordergrund empfangen werden, werden neu belegt. Reservierte Systemtasten werden nicht abgefangen. Die lokale Feststelltaste kann weiterhin umschalten."</string>
     <string name="text_58b6df1059088699" formatted="false">" · Abgeschlossen"</string>
     <string name="text_53af552fb3af7f6e" formatted="false">" Übertragung fehlgeschlagen"</string>
@@ -247,6 +248,7 @@
     <string name="text_b6cd8dc78a0aa7dd" formatted="false">"Zeiger folgen"</string>
     <string name="text_98bb56f75aa477fa" formatted="false">"Virtuelle Maustasten folgen dem Zeiger"</string>
     <string name="text_2e567e3045bf92aa" formatted="false">"Scrollrichtung umkehren"</string>
+    <string name="text_7d1a4301da31092e" formatted="false">"Ctrl und Cmd tauschen"</string>
     <string name="text_537f1d58c460e682" formatted="false">"Virtuelle Maus verschieben"</string>
     <string name="text_62c199f37bf95869" formatted="false">"Der Remote-Datenschutzbildschirm wurde über die lokale Verknüpfung entsperrt. Sperren Sie es erneut, um die Privatsphäre wiederherzustellen und das Entsperren lokaler Verknüpfungen zu deaktivieren."</string>
     <string name="text_a569ce729c1d6e19" formatted="false">"Die kontrollierte Version ist zu niedrig, bitte aktualisieren Sie auf die neueste Version."</string>
@@ -329,7 +331,7 @@
     <string name="text_3beca60bd0c654f7" formatted="false">"Vorschauen können persönliche oder geschäftliche Informationen vom Remote-Computer enthalten. Nach dem Einschalten speichert jede Verbindung automatisch ein Bild auf dem Gerät und zeigt es in den letzten Verbindungen an. Sie können jederzeit schließen und löschen."</string>
     <string name="text_b1c27820fec23edb" formatted="false">"Hoch"</string>
     <string name="text_844b8cc8dff7c1d8" formatted="false">"Standard"</string>
-    <string name="text_ac466cb1978626c8" formatted="false">"In Vollbildsitzungen auf dem Smartphone gelten bei aktivierter Option die Rotationseinstellungen des Systems. Beim Deaktivieren wird die aktuelle Bildschirmausrichtung gesperrt."</string>
+    <string name="text_e81c126513d33985" formatted="false">"In Vollbildsitzungen dreht sich der Bildschirm mit dem Smartphone, auch wenn die Drehung im System gesperrt ist. Deaktivieren Sie diese Option, um die aktuelle Ausrichtung zu sperren."</string>
     <string name="text_1184a97edd8e1646" formatted="false">"Rechte Maustaste, drücken und ziehen, loslassen, um das Ziehen zu beenden"</string>
     <string name="text_926eaa3af0b5e48e" formatted="false">"Linke Maustaste, drücken und ziehen, loslassen, um das Ziehen zu beenden"</string>
     <string name="text_269f39a07b4a4e01" formatted="false">"Maussteuerung"</string>
@@ -468,6 +470,7 @@
     <string name="text_ad676972388dd903" formatted="false">"Antippen zum Auswählen, mit zwei Fingern skalieren, erneut antippen zum Bearbeiten"</string>
     <string name="text_ca7c055606bf477e" formatted="false">"Größe ändern"</string>
     <string name="text_755651185711f539" formatted="false">"Native Touch-Eingabe"</string>
+    <string name="text_17995f1b5a0ccc59" formatted="false">"Tastatur beim Tippen auf ein Textfeld öffnen"</string>
     <string name="text_4e1449e7d5e50593" formatted="false">"Anzeigen"</string>
     <string name="text_145219e726b87790" formatted="false">"Ausblenden"</string>
     <string name="text_f803a49c79d910de" formatted="false">"Steuermodus"</string>
@@ -537,4 +540,29 @@
     <string name="text_589de1433cbfdab4" formatted="false">"Übertragungsverlauf"</string>
     <string name="text_990f283d1b1d7b57" formatted="false">"Noch keine Übertragungen"</string>
     <string name="text_95d30bca39245514" formatted="false">"{0} ausgewählt"</string>
+    <string name="text_97e6c6efe610a2a8" formatted="false">"Tastenbelegung"</string>
+    <string name="text_e4c24e53534cd7ed" formatted="false">"Lokale Taste"</string>
+    <string name="text_b30ccd369e3fbd40" formatted="false">"Entfernte Taste"</string>
+    <string name="text_cec21e5d37685cee" formatted="false">"Originaltasten"</string>
+    <string name="text_ba2e93e73037c71e" formatted="false">"Zurücksetzen"</string>
+    <string name="text_f35bed5b917f8286" formatted="false">"Manche Tastenkürzel funktionieren eventuell nur auf diesem Gerät."</string>
+    <string name="text_08730d895d4df14a" formatted="false">"Nur dieses Gerät"</string>
+    <string name="text_52abc59bf420f8ec" formatted="false">"Tastenlayout"</string>
+    <string name="text_ef145fe3ff2aa710" formatted="false">"Gewohnte Tastenkürzel"</string>
+    <string name="text_4c27174b03b8e495" formatted="false">"Tastenpositionen"</string>
+    <string name="text_fe31585819ad9445" formatted="false">"Update herunterladen und installieren"</string>
+    <string name="text_b2857363096ffd5e" formatted="false">"Update wird heruntergeladen…"</string>
+    <string name="text_10d4fb43153e08ea" formatted="false">"Installation wird vorbereitet…"</string>
+    <string name="text_c25686ae83767293" formatted="false">"Das Updatepaket konnte nicht überprüft werden. Laden Sie es zur manuellen Installation von der offiziellen Website herunter."</string>
+    <string name="text_64cd6fc7a7333370" formatted="false">"Erlauben Sie CrossDesk die Installation unbekannter Apps. Kehren Sie dann zurück und versuchen Sie es erneut."</string>
+    <string name="text_d1e5056462f19dab" formatted="false">"Das Update wurde nicht abgeschlossen. Versuchen Sie es erneut oder installieren Sie es manuell."</string>
+    <string name="text_5e57c58892b37c70" formatted="false">"Wake-on-LAN"</string>
+    <string name="text_7d878a6fc612d77a" formatted="false">"Relay-ID (leer für lokales Senden)"</string>
+    <string name="text_d863116fea3ab42e" formatted="false">"Bei Verfügbarkeit verbinden"</string>
+    <string name="text_17838e237721df39" formatted="false">"Weckanfrage wird gesendet…"</string>
+    <string name="text_9bc3c1143dd852ec" formatted="false">"Paket gesendet. Warte auf Gerät…"</string>
+    <string name="text_77a4d15fc89ecd6b" formatted="false">"Senden fehlgeschlagen. Adapter und Subnetz prüfen."</string>
+    <string name="text_be900ccc5305eefc" formatted="false">"Relay nicht verfügbar. Rechte und Serverversion prüfen."</string>
+    <string name="text_3b998d095d2dcfc7" formatted="false">"Zeitüberschreitung. Strom und WoL prüfen."</string>
+    <string name="text_583d7fd572a7b5b3" formatted="false">"MAC, IPv4 und Geräte-IDs prüfen."</string>
 </resources>

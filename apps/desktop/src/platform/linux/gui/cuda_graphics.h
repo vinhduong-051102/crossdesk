@@ -9,11 +9,9 @@
 
 namespace crossdesk {
 
-// Call before SDL or Slint initializes EGL/GLX. Select NVIDIA on hybrid
-// systems with a PRIME offload GPU screen so GL can share NVDEC buffers.
-// Keep the default driver when NVIDIA already owns the display or the
-// display server does not advertise offload support.
-void ConfigureLinuxCudaGraphics();
+// Snapshot the effective startup settings before Slint creates its first window.
+// Never initialize CUDA or override the desktop's GPU selection here.
+void LogLinuxGraphicsStartup(const char* sdl_driver, bool xwayland);
 
 }  // namespace crossdesk
 

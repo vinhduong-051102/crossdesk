@@ -7,13 +7,14 @@ import { common, abilityAccessCtrl, bundleManager } from '@kit.AbilityKit';
 import { display, promptAction } from '@kit.ArkUI';
 import { util } from '@kit.ArkTS';
 import { pasteboard, systemDateTime } from '@kit.BasicServicesKit';
-import { MobileStore, RecentDevice, SessionPreferences } from './MobileStore';
+import { MobileStore, RecentDevice, SessionPreferences, WakeProfile } from './MobileStore';
 import { MobilePlatform, MobileLifecycle } from './MobilePlatform';
 import { BrowserEvent, BrowserRequest, RemoteFiles, MobileTransfers, TransferItem, TransferState } from './MobileTransfers';
 import { AnnouncementInbox, AnnouncementItem, AnnouncementRequest, AnnouncementResponse } from './AnnouncementInbox';
 import { VideoSettings, VideoValues, NetworkStatistics, NetworkReport, RecentPresence, PresenceMessage, asciiKey } from './ControllerModels';
 
 interface Command {
+  swap?: boolean;
   windowsUnlock?: boolean; target?: string; blank?: boolean;
   fileId?: number;
   viewOnly?: boolean;
@@ -43,11 +44,15 @@ interface NativeEvent {
   sending?: boolean; path?: string; ok?: boolean; request?: number | string; latest?: string;
 }
 export interface RemoteDisplay { name: string; left?: number; top?: number; right?: number; bottom?: number; }
-interface HostInfo { uses_wayland_pointer?: boolean; lock_on_disconnect?: boolean; other_controllers_connected?: boolean; supports_microphone?: boolean; host_name: string; platform: string; app_version: string; supports_video_settings: boolean; supports_high_frame_rate?: boolean; supports_text_input?: boolean; supports_native_touch?: boolean; supports_native_pen?: boolean; supports_relative_mouse?: boolean; displays: RemoteDisplay[]; display_resolutions?: ResolutionDisplay[]; }
+interface WakeCommand extends WakeProfile { action: string; id: string; token: number; online: boolean; }
+interface WakeResult extends WakeProfile { token: number; saved: boolean; ready: boolean; busy: boolean; status: string; }
+interface HostInfo { supports_text_focus?: boolean; fixed_display?: number; active_display?: number; capture_epoch?: number;
+  wake_on_lan?: WakeProfile; uses_wayland_pointer?: boolean; lock_on_disconnect?: boolean; other_controllers_connected?: boolean; supports_microphone?: boolean; host_name: string; platform: string; app_version: string; supports_video_settings: boolean; supports_high_frame_rate?: boolean; supports_text_input?: boolean; prefers_ime_keys?: boolean; supports_native_touch?: boolean; supports_native_pen?: boolean; supports_relative_mouse?: boolean; displays: RemoteDisplay[]; display_resolutions?: ResolutionDisplay[]; }
 interface SettingAck { quality: number; frame_rate: number; preference: number; request_id: number; accepted: boolean; }
 interface ServiceStatus { available: boolean; interactive_stage?: string; }
 interface VideoCodecStatus { encoder: string; capture_method?: string; }
-interface ControlData { request_id?: number; accepted?: boolean; display_resolution?: ResolutionRequest; display_resolutions?: ResolutionDisplay[]; type: number; host_info?: HostInfo; video_settings?: SettingAck; service_status?: ServiceStatus; privacy_status?: PrivacyStatus; video_codec?: VideoCodecStatus; }
+interface TextFocus { request_id: number; display_id: number; state: string; }
+interface ControlData { text_focus?: TextFocus; request_id?: number; accepted?: boolean; display_resolution?: ResolutionRequest; display_resolutions?: ResolutionDisplay[]; type: number; host_info?: HostInfo; video_settings?: SettingAck; service_status?: ServiceStatus; privacy_status?: PrivacyStatus; video_codec?: VideoCodecStatus; }
 interface PresenceRequest { type: string; devices: string[]; subscribe: boolean; }
 interface SignalType { type: string; }
 interface TrustInfo { pairing: string; fingerprint: string; }
@@ -70,6 +75,7 @@ export class MobileState {
   cursorBitmap?: CursorBitmap;
   hostCursor: HostCursor | undefined = undefined;
   supportsTextInput: boolean = false;
+  prefersImeKeys: boolean = false;
   supportsNativeTouch: boolean = false;
   supportsNativePen: boolean = false;
   supportsRelativeMouse: boolean = false;
@@ -79,6 +85,12 @@ export class MobileState {
   consent: boolean = false;
   privacyAvailable: boolean = false;
   modal: string = '';
+  wakeMac: string = '';
+  wakeIp: string = '';
+  wakeProxy: string = '';
+  wakeConnect: boolean = false;
+  wakeBusy: boolean = false;
+  wakeStatus: string = '';
   notice: string = '';
   server: string = 'api.crossdesk.cn';
   proxyRemoteSession: boolean = false;
@@ -107,7 +119,12 @@ export class MobileState {
   fixedMousePointer: boolean = false;
   mouseBarFollowsPointer: boolean = false;
   invertWheel: boolean = false;
+  swapMacCtrlCmd: boolean = false;
+  keyboardProfile: string = '';
+  mappedKeys: number[] = [];
+  mappedShortcuts: number[] = [];
   gameMode: boolean = false;
+  autoKeyboard: boolean = false;
   nativeTouch: boolean = false;
   profileDevice: string = '';
   devicePreferencesEnabled: boolean = false;
@@ -135,6 +152,7 @@ export class MobileState {
   hasFrame: boolean = false;
   displays: RemoteDisplay[] = [];
   selectedDisplay: number = 0;
+  displayFixed: boolean = false;
   viewportReset: number = 0;
   platform: string = '';
   hostName: string = '';
@@ -191,8 +209,17 @@ export class MobileController {
   presence: RecentPresence;
   inbox: AnnouncementInbox;
   releaseInput: () => void = () => {};
+  canShowKeyboard: () => boolean = () => false;
+  showKeyboardForTextField: () => void = () => {};
+  private supportsTextFocus: boolean = false;
+  private focusSequence: number = 0;
+  private pendingFocus: number = 0;
+  private focusDeadline: number = 0;
   dismissSessionPanel: () => void = () => {};
   private nextMicrophoneRequest: number = 0;
+  private microphoneRestorePending: boolean = false;
+  private microphoneKey: string = '';
+  private microphoneIdentity: string = '';
   private foreground: boolean = true;
   private context: common.UIAbilityContext;
   private timer: number = -1;
@@ -219,6 +246,11 @@ export class MobileController {
     const name = !platform || platform === 'unknown' ? '—' : RemoteShortcuts.platformName(platform);
     return name === '—' && !this.remoteVersion ? '—' : name + ' / ' + (this.remoteVersion || '—');
   }
+  private wakeOffer?: WakeProfile;
+  private wakeToken: number = 0;
+  private wakeId: string = '';
+  private wakeScope: string = '';
+  private wakePending: boolean = false;
   private receivedHostInfo: boolean = false;
   private videoSurface: string = '0';
   private surfaceEpoch: number = 0;
@@ -291,6 +323,7 @@ export class MobileController {
     else this.state.modal = 'consent';
   }
   background(): void {
+    if (this.state.modal === 'wake') this.state.modal = '';
     this.stopMicrophone();
     this.cancelWindowsUnlock();
     this.foreground = false; this.uiEpoch++; this.release(); this.platform.background();
@@ -320,6 +353,8 @@ export class MobileController {
     } finally { if (session === this.session) this.starting = false; }
   }
   private stopSignal(): void {
+    // LAN wake and direct readiness checks remain usable without signaling.
+    if (this.state.modal === 'wake') this.wakePending = false;
     this.session++; this.starting = this.started = false; this.signalGeneration = -1;
     this.send({ op: 'stop' }); this.state.signal = -1; this.state.identity = ''; this.state.signalText = tr("未连接");
     this.presence.connect(false, this.now()); this.inbox.connect(false); this.platform.cancelRequests();
@@ -387,6 +422,43 @@ export class MobileController {
     this.state.recentGroups = Array.from(groups).sort();
     if (this.state.recentFilter && !groups.has(this.state.recentFilter)) this.state.recentFilter = undefined;
   }
+  openWake(device?: RecentDevice): void {
+    if (!device) return;
+    if (!this.state.consent) { this.state.modal = 'consent'; return; }
+    this.wakeToken++;
+    this.wakeId = device.id; this.wakeScope = this.scope();
+    this.state.wakeMac = device.wake?.mac ?? ''; this.state.wakeIp = device.wake?.ip ?? '';
+    this.state.wakeProxy = device.wake?.proxy ?? '';
+    this.state.wakeStatus = ''; this.state.wakeConnect = false;
+    this.wakePending = this.state.wakeBusy = false;
+    this.state.modal = 'wake';
+    if (!device.id.includes(':') && !this.started) this.ensureSignal();
+  }
+  wake(action: string): void {
+    if (this.wakePending || this.state.modal !== 'wake' || !this.foreground ||
+        !this.state.consent || this.wakeScope !== this.scope()) return;
+    const request: WakeCommand = { action: action, id: this.wakeId, token: this.wakeToken,
+      mac: this.state.wakeMac.trim(), ip: this.state.wakeIp.trim(), proxy: this.state.wakeProxy.trim(),
+      online: this.presence.online(this.wakeId, this.now()) };
+    this.wakePending = this.state.wakeBusy = true;
+    this.send({ op: 'wake', session: this.session, message: request });
+  }
+  private wakeResult(result: WakeResult): void {
+    if (this.state.modal !== 'wake' || !this.foreground || result.token !== this.wakeToken ||
+        this.wakeScope !== this.scope() || !this.state.consent) return;
+    this.wakePending = false; this.state.wakeBusy = result.busy;
+    if (result.saved) {
+      this.store.wakeProfile(this.wakeScope, this.wakeId, result, false);
+      this.history();
+      if (!result.status) { this.state.modal = ''; return; }
+      if (result.busy) this.presence.refreshAfterWake(this.wakeId, this.now());
+    }
+    this.state.wakeStatus = tr(result.status);
+    if (result.ready && this.state.wakeConnect) {
+      this.state.modal = '';
+      this.requestConnection(this.wakeId);
+    }
+  }
   editRecent(id: string, alias?: string, groups?: string[]): void {
     this.store.editRecent(this.scope(), id, alias, groups);
     this.history();
@@ -444,13 +516,17 @@ export class MobileController {
         (!bridge.mobileDirectEndpoint(this.state.remote) || !/^[A-Za-z0-9]{6}$/.test(password))) || !password || password.length > 128 || password.includes('@')) { this.toast(tr("请输入有效的访问密码")); return; }
     this.joinSent = false; this.connection++; this.connectingId = this.state.remote; this.pendingPassword = password;
     this.resolutionScope = this.scope();
+    this.microphoneKey = MobileStore.microphoneKey(this.resolutionScope, this.connectingId);
+    this.microphoneRestorePending = this.foreground && !this.state.viewOnly;
     this.state.deliveryStatus = '';
     this.state.connecting = true; this.state.ready = false; this.state.modal = 'connecting'; this.state.notice = '';
+    this.state.keyboardProfile = ''; this.state.mappedKeys = []; this.state.mappedShortcuts = [];
     this.state.muted = false; this.state.platform = ''; this.state.hostName = '';
     this.state.transfers = new MobileTransfers();
     this.state.remoteFiles = new RemoteFiles();
     this.state.remoteClipboard = ''; this.state.displays = []; this.state.width = 16; this.state.height = 9; this.state.hasFrame = false;
-    this.state.selectedDisplay = 0; this.state.viewportReset++; this.remoteVersion = ''; this.receivedHostInfo = false;
+    this.state.selectedDisplay = 0; this.state.displayFixed = false; this.captureEpoch = -1;
+    this.state.viewportReset++; this.remoteVersion = ''; this.receivedHostInfo = false; this.wakeOffer = undefined;
     this.serviceAvailable = this.checkedRemote = false;
     this.previewEligible = this.state.previews; this.historySaved = false; this.previewSaved = this.previewPending = false; this.previewAttempts = 0;
     this.network = new NetworkStatistics();
@@ -505,6 +581,8 @@ export class MobileController {
     this.state.cursorBitmap = undefined;
     this.state.hostCursor = undefined;
     this.state.supportsTextInput = false;
+    this.supportsTextFocus = false;
+    this.state.prefersImeKeys = false;
     this.state.supportsNativeTouch = false;
     this.state.supportsNativePen = false;
     this.state.supportsRelativeMouse = false;
@@ -519,6 +597,7 @@ export class MobileController {
   }
   release(): void {
     this.releaseInput();
+    this.cancelTextFocus();
     if (!this.state.viewOnly) this.send({ op: 'release' });
   }
   toggleViewOnly(): void {
@@ -532,28 +611,49 @@ export class MobileController {
     this.syncResolutions();
     this.syncPrivacy();
   }
+  private restoreMicrophoneIfReady(): void {
+    if (!this.microphoneRestorePending || !this.state.ready || !this.state.supportsMicrophone) return;
+    this.microphoneRestorePending = false;
+    try {
+      if (!this.microphoneIdentity || this.store.text(this.microphoneKey) !== this.microphoneIdentity) return;
+      const permission = abilityAccessCtrl.createAtManager().getSelfPermissionStatus('ohos.permission.MICROPHONE');
+      if (permission === abilityAccessCtrl.PermissionStatus.GRANTED) this.startMicrophone(false);
+    } catch { /* Only an explicit tap may request permission. */ }
+  }
   private stopMicrophone(): void {
+    this.microphoneRestorePending = false;
     if (this.state.microphoneRequest === 0) return;
     this.state.microphoneRequest = 0;
     this.state.microphoneSharing = false;
     this.send({ op: 'microphone', connection: this.connection, request: 0 });
   }
-  async toggleMicrophone(): Promise<void> {
-    if (this.state.microphoneRequest) { this.stopMicrophone(); return; }
-    if (!this.foreground || !this.state.ready || this.state.viewOnly || !this.state.supportsMicrophone) return;
+  toggleMicrophone(): void {
+    if (this.state.microphoneRequest) {
+      this.stopMicrophone();
+      try { this.store.remove(this.microphoneKey); } catch { this.toast(tr("保存失败，请重试")); }
+      return;
+    }
+    this.startMicrophone(true);
+  }
+  private async startMicrophone(requestPermission: boolean): Promise<void> {
+    if (this.state.microphoneRequest || !this.foreground || !this.state.consent || !this.state.ready ||
+        this.state.viewOnly || !this.state.supportsMicrophone) return;
+    this.microphoneRestorePending = false;
     this.nextMicrophoneRequest = this.nextMicrophoneRequest % 0xffffffff + 1;
     const request = this.nextMicrophoneRequest;
     this.state.microphoneRequest = request;
-    let granted = false;
-    try {
-      const result = await abilityAccessCtrl.createAtManager().requestPermissionsFromUser(this.context, ['ohos.permission.MICROPHONE']);
-      granted = result.authResults[0] === 0;
-    } catch {}
-    if (request !== this.state.microphoneRequest) return;
-    if (!granted) {
-      this.stopMicrophone();
-      this.toast(tr("无法使用本机麦克风。请检查默认输入设备和麦克风权限。"));
-      return;
+    if (requestPermission) {
+      let granted = false;
+      try {
+        const result = await abilityAccessCtrl.createAtManager().requestPermissionsFromUser(this.context, ['ohos.permission.MICROPHONE']);
+        granted = result.authResults[0] === 0;
+      } catch {}
+      if (request !== this.state.microphoneRequest) return;
+      if (!granted) {
+        this.stopMicrophone();
+        this.toast(tr("无法使用本机麦克风。请检查默认输入设备和麦克风权限。"));
+        return;
+      }
     }
     this.send({ op: 'microphone', connection: this.connection, request: request });
   }
@@ -561,10 +661,24 @@ export class MobileController {
     if (this.state.viewOnly || !this.state.ready || (control !== 0 && (!this.foreground || this.state.modal || (control === 2 && !this.state.supportsRelativeMouse)))) return;
     this.send({ op: 'gameInput', flag: control, x: x, y: y, code: binding, connection: this.connection });
   }
+  cancelTextFocus(): void { this.pendingFocus = 0; }
+  private canRequestFocus(): boolean {
+    return this.supportsTextFocus && this.state.autoKeyboard && this.foreground && this.state.ready &&
+      this.state.hasFrame && !this.state.viewOnly && !this.state.gameMode && !this.state.modal && this.canShowKeyboard();
+  }
+  private focusRequest(release: boolean): number {
+    this.cancelTextFocus();
+    if (!release || !this.canRequestFocus()) return 0;
+    this.focusSequence = this.focusSequence % 2147483647 + 1;
+    this.pendingFocus = this.focusSequence;
+    this.focusDeadline = this.now() + 2300;
+    return this.pendingFocus;
+  }
   touchFrame(contacts: number[][]): void {
     if (this.state.viewOnly || !this.state.ready || (contacts.length > 0 &&
         (!this.state.supportsNativeTouch || !this.foreground || this.state.modal))) return;
-    this.send({ op: 'touch', contacts: contacts, displayId: this.state.selectedDisplay, connection: this.connection });
+    const request = this.focusRequest(contacts.length === 1 && contacts[0][1] === 2);
+    this.send({ op: 'touch', contacts: contacts, displayId: this.state.selectedDisplay, connection: this.connection, request: request });
   }
   private waylandPointer: boolean = false;
   pointer(x: number, y: number, flag: number, scroll: number): void {
@@ -574,9 +688,27 @@ export class MobileController {
       this.send({ op: 'pointer', x: x, y: y, flag: 0, scroll: 0 });
       if ((flag === 7) === this.waylandPointer) scroll = -scroll;
     }
-    this.send({ op: 'pointer', x: x, y: y, flag: flag, scroll: scroll });
+    this.send({ op: 'pointer', x: x, y: y, flag: flag, scroll: scroll,
+      request: flag === 0 ? 0 : this.focusRequest(flag === 2) });
   }
-  physicalKey(code: number, down: boolean): void { if (this.state.viewOnly || this.state.modal === 'privacyUnlock' || this.state.modal === 'windowsUnlock') return; this.send({ op: 'key', code: code, down: down }); }
+  mappingKey(device: boolean): string {
+    return 'keyboardMapping/' + this.state.platform + (device ? '/' + this.scope() + '/' + this.connectingId : '');
+  }
+  loadKeyboardMapping(): void {
+    const profile = this.store.text(this.mappingKey(true), this.store.text(this.mappingKey(false)));
+    if (profile === this.state.keyboardProfile) return;
+    this.release();
+    const request: Record<string, string> = { 'profile': profile };
+    const result = JSON.parse(bridge.mobileKeyboardMapping(JSON.stringify(request))) as Record<string, number[]>;
+    this.state.mappedKeys = result['typing'] ?? [];
+    this.state.mappedShortcuts = result['shortcuts'] ?? [];
+    this.state.keyboardProfile = profile;
+  }
+  physicalKey(code: number, down: boolean): void {
+    if (this.state.viewOnly || this.state.modal === 'privacyUnlock' || this.state.modal === 'windowsUnlock') return;
+    this.send({ op: 'key', code: code, down: down, text: this.state.gameMode ? '' : this.state.keyboardProfile,
+      swap: this.state.platform === 'macos' && this.state.swapMacCtrlCmd });
+  }
   key(code: number, down: boolean): void { if (this.state.viewOnly || this.state.modal === 'privacyUnlock' || this.state.modal === 'windowsUnlock') return; this.send({ op: 'virtualKey', code: code, down: down }); }
   chord(code: number, modifiers: number[] = []): void {
     if (this.state.viewOnly || !this.state.ready || !this.state.consent || this.state.modal === 'privacyUnlock' || this.state.modal === 'windowsUnlock') return;
@@ -618,10 +750,21 @@ export class MobileController {
   }
   setRelative(value: boolean): void { this.release(); this.state.relative = value; this.saveSetting('relative', value); }
   mute(): void { this.state.muted = !this.state.muted; this.platform.setMuted(this.state.muted); this.send({ op: 'mute', muted: this.state.muted }); }
+  private captureEpoch: number = -1;
+  canSelectDisplay(index: number): boolean {
+    if (this.state.displayFixed || index < 0 || index >= this.state.displays.length) return false;
+    const d = this.state.displays[index];
+    return this.state.platform !== 'linux' ||
+      ((d.right ?? 0) > (d.left ?? 0) && (d.bottom ?? 0) > (d.top ?? 0));
+  }
   selectDisplay(index: number): void {
-    if (index < 0 || index >= this.state.displays.length) return;
+    if (!this.canSelectDisplay(index)) return;
+    this.applyDisplay(index, false);
+    this.state.modal = '';
+  }
+  private applyDisplay(index: number, follow: boolean): void {
     this.release(); this.state.selectedDisplay = index; this.state.viewportReset++; this.state.hasFrame = false; this.network.reset();
-    this.send({ op: 'display', index: index }); this.state.modal = ''; this.syncResolutions();
+    this.send({ op: follow ? 'followDisplay' : 'display', index: index }); this.syncResolutions();
   }
   selectProfile(id: string): VideoSettings {
     const custom = id ? this.store.recent(this.scope()).find((d: RecentDevice) => d.id === id)?.sessionPreferences : undefined;
@@ -639,9 +782,11 @@ export class MobileController {
     this.state.mouseBarFollowsPointer = !this.state.fixedMousePointer &&
       (custom ? (custom.mouseBarFollowsPointer ?? false) : this.store.flag('mouseBarFollowsPointer', false));
     this.state.invertWheel = custom ? (custom.invertWheel ?? false) : this.store.flag('invertWheel', false);
+    this.state.swapMacCtrlCmd = custom ? (custom.swapMacCtrlCmd ?? false) : this.store.flag('swapMacCtrlCmd', false);
     this.state.fixedPicture = custom?.fixedPicture ?? this.store.flag('fixedPicture');
     this.state.gameMode = custom?.gameMode ?? this.store.flag('gameMode');
     this.state.nativeTouch = custom?.nativeTouch ?? this.store.flag('nativeTouch');
+    this.state.autoKeyboard = custom ? (custom.autoKeyboard ?? false) : this.store.flag('autoKeyboard');
     this.state.videoPreference = custom?.videoPreference ?? this.store.number('videoPreference', 1);
     this.state.defaultQuality = custom?.defaultQuality ?? this.store.number('defaultVideoQuality', -1);
     this.state.defaultRate = custom?.defaultRate ?? this.store.number('defaultVideoRate', 30);
@@ -655,8 +800,10 @@ export class MobileController {
     const s = this.state;
     return { relative: s.relative, virtualMouseVisible: s.virtualMouseVisible, gameMouseVisible: s.gameMouseVisible,
       fixedMousePointer: s.fixedMousePointer, mouseBarFollowsPointer: s.mouseBarFollowsPointer, invertWheel: s.invertWheel,
+      swapMacCtrlCmd: s.swapMacCtrlCmd,
       fixedPicture: s.fixedPicture, autoRotate: s.autoRotate, lockedLandscape: s.lockedLandscape,
       gameMode: s.gameMode, nativeTouch: s.nativeTouch, videoPreference: s.videoPreference,
+      autoKeyboard: s.autoKeyboard,
       defaultQuality: s.defaultQuality, defaultRate: s.defaultRate };
   }
   setDevicePreferencesEnabled(enabled: boolean): void {
@@ -671,11 +818,13 @@ export class MobileController {
     else this.store.put(key, value);
   }
   setGameMode(value: boolean): void { this.state.gameMode = value; this.saveSetting('gameMode', value); }
+  setAutoKeyboard(value: boolean): void { this.state.autoKeyboard = value; this.saveSetting('autoKeyboard', value); }
   setNativeTouch(value: boolean): void { this.state.nativeTouch = value; this.saveSetting('nativeTouch', value); }
   setDefaultQuality(value: number): void { this.state.defaultQuality = value; this.saveSetting('defaultVideoQuality', value); }
   setDefaultRate(value: number): void { this.state.defaultRate = value; this.saveSetting('defaultVideoRate', value); }
   setFixedPicture(value: boolean): void { this.state.fixedPicture = value; this.saveSetting('fixedPicture', value); }
   updateVideo(field: number, value: number): void {
+    if (field !== 0 && field !== 1 && field !== 2) return;
     const old = this.video.selection;
     const next: VideoValues = { quality: field === 0 ? value : old.quality, frameRate: field === 1 ? value : old.frameRate, preference: field === 2 ? value : old.preference };
     this.sendVideo(next, field === 0 ? VideoSettings.SAVE_QUALITY : field === 1 ? VideoSettings.SAVE_RATE : VideoSettings.SAVE_PREFERENCE);
@@ -917,6 +1066,7 @@ export class MobileController {
       this.lastTick = now;
       if (this.state.ready) this.syncPrivacy();
       this.state.networkTime = now; this.presence.tick(now);
+      if (this.state.modal === 'wake' && this.state.wakeBusy) this.wake('poll');
       if (this.foreground && this.state.page !== 'session') this.history();
     }
   }
@@ -937,6 +1087,7 @@ export class MobileController {
     if (e.type !== 'version' && (e.session !== this.session || (e.connection !== undefined && e.connection !== this.connection))) {
       if (e.type === 'preview' && e.path) this.store.discardRaw(e.path); return;
     }
+    if (e.type === 'wake' && e.message) { this.wakeResult(e.message as WakeResult); return; }
     if (e.type === 'identity' && e.identity) {
       this.state.identity = e.identity.split('@')[0]; const scope = this.scope();
       if (e.identity.includes('@')) this.store.saveSecret(`identity:${scope}`, e.identity).catch(() => this.toast(tr("设备身份保存失败，请检查安全存储")));
@@ -974,8 +1125,11 @@ export class MobileController {
     } else if (e.type === 'ended') this.end(e.reason ?? '');
     else if (e.type === 'windowsUnlock') this.windowsUnlockEvent(e);
     else if (e.type === 'data' && e.message) this.data(e.message as ControlData);
-    else if (e.type === 'microphone' && e.request === this.state.microphoneRequest) {
+    else if (e.type === 'microphone' && this.state.microphoneRequest !== 0 && e.request === this.state.microphoneRequest) {
       this.state.microphoneSharing = e.ok === true;
+      if (e.ok && this.microphoneIdentity) {
+        try { this.store.put(this.microphoneKey, this.microphoneIdentity); } catch { this.toast(tr("保存失败，请重试")); }
+      }
       if (!e.ok) this.state.microphoneRequest = 0;
       if (e.text) this.toast(tr(e.text));
     }
@@ -1143,6 +1297,8 @@ export class MobileController {
 
   private connected(fingerprint: string): void {
     this.state.ready = true; this.state.connecting = false; this.state.modal = ''; this.state.page = 'session';
+    this.microphoneIdentity = this.connectingId.includes(':') ? fingerprint : this.connectingId;
+    this.restoreMicrophoneIfReady();
     const device: RecentDevice = { id: this.connectingId, name: this.state.hostName || this.connectingId,
       platform: this.state.platform, remember: this.state.remember, preview: '', alias: '', groups: [] };
     const password = this.pendingPassword; this.pendingPassword = '';
@@ -1150,6 +1306,7 @@ export class MobileController {
     this.store.saveRecent(scope, device, password, fingerprint).then(() => {
       if (connection === this.connection && scope === this.scope()) {
         this.historySaved = true;
+        if (this.wakeOffer) this.store.wakeProfile(scope, device.id, this.wakeOffer, true);
         if (this.state.hostName) this.store.metadata(scope, device.id, this.state.hostName, this.state.platform);
         this.history();
       }
@@ -1161,6 +1318,14 @@ export class MobileController {
     if (this.receivedHostInfo) this.checkRemote(this.remoteVersion);
   }
   private data(message: ControlData): void {
+    if (message.type === 24) {
+      const focus = message.text_focus;
+      if (!focus || !this.pendingFocus || focus.request_id !== this.pendingFocus) return;
+      this.cancelTextFocus();
+      if (focus.state === 'editable' && this.canRequestFocus() && focus.display_id === this.state.selectedDisplay &&
+          this.now() <= this.focusDeadline) this.showKeyboardForTextField();
+      return;
+    }
     if (message.type === 23) {
       this.finishDisconnectLock(message.request_id ?? 0, message.accepted === true);
       return;
@@ -1192,19 +1357,34 @@ export class MobileController {
     }
     if (message.host_info) {
       const info = message.host_info;
+      this.supportsTextFocus = info.supports_text_focus === true;
+      this.wakeOffer = info.wake_on_lan;
+      if (this.historySaved && this.wakeOffer) this.store.wakeProfile(this.scope(), this.connectingId, this.wakeOffer, true);
       this.state.lockOnDisconnect = info.lock_on_disconnect;
       this.state.otherControllersConnected = info.other_controllers_connected === true;
       this.state.supportsMicrophone = info.supports_microphone === true;
-      if (!this.state.supportsMicrophone) this.stopMicrophone();
+      if (!this.state.supportsMicrophone && this.state.microphoneRequest) this.stopMicrophone();
       const textInput = info.supports_text_input === true;
       if (this.state.supportsTextInput !== textInput) this.release();
       this.state.supportsTextInput = textInput;
+      this.state.prefersImeKeys = info.platform === 'windows' ||
+        (info.platform === 'macos' && info.prefers_ime_keys !== false);
       this.state.supportsNativeTouch = info.supports_native_touch === true;
       this.state.supportsNativePen = info.supports_native_pen === true;
       this.state.supportsRelativeMouse = info.supports_relative_mouse === true;
       this.waylandPointer = info.uses_wayland_pointer === true;
-      this.state.platform = info.platform; this.state.hostName = info.host_name;
-      this.state.displays = Array.isArray(info.displays) ? info.displays.slice(0, 8) : [];
+      this.state.platform = info.platform; this.loadKeyboardMapping(); this.state.hostName = info.host_name;
+      this.restoreMicrophoneIfReady();
+      this.state.displays = Array.isArray(info.displays) ? info.displays.slice(0, 32) : [];
+      const fixed = info.fixed_display ?? -1;
+      this.state.displayFixed = fixed >= 0 && fixed < this.state.displays.length;
+      const actual = this.state.displayFixed ? fixed : (info.active_display ?? -1);
+      const epoch = info.capture_epoch ?? -1;
+      if (actual >= 0 && actual < this.state.displays.length &&
+          (actual !== this.state.selectedDisplay || (this.captureEpoch >= 0 && epoch !== this.captureEpoch))) {
+        this.applyDisplay(actual, true);
+      }
+      this.captureEpoch = epoch;
       this.resolutions.host(info.display_resolutions === undefined ? [] : info.display_resolutions); this.syncResolutions();
       this.store.metadata(this.scope(), this.connectingId, info.host_name, info.platform);
       const supported = this.video.supported; this.video.support(info.supports_video_settings === true, info.supports_high_frame_rate === true); this.syncVideo();

@@ -25,10 +25,15 @@ class WindowsPrivacyDisplayOff {
   HANDLE process_ = nullptr;
   HANDLE stop_ = nullptr;
   HANDLE ready_ = nullptr;
+  HANDLE restored_ = nullptr;
 };
 
 enum class PrivacyOutputState { inactive, transitioning, isolated };
 PrivacyOutputState GetWindowsPrivacyOutputState();
+
+// Delay restoration until the last reference releases the guard or it times out.
+std::shared_ptr<void> HoldWindowsPrivacyDisplayRestore();
+bool RenewWindowsPrivacyDisplayRestoreHold();
 
 int RunWindowsPrivacyDisplayGuard(int argc, char** argv);
 

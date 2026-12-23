@@ -34,6 +34,9 @@
 #include "shared_identity.h"
 #endif
 
+#if CROSSDESK_HAS_DEVICE_CLI
+#include "gui/cli/device_cli.h"
+#endif
 #include "config_center.h"
 #include "path_manager.h"
 #include "platform/autostart_backend.h"
@@ -46,11 +49,17 @@
 #endif
 
 #ifdef __linux__
+#include <unistd.h>
+
+#include <chrono>
+#include <thread>
+
 #include "SimpleIni.h"
 #include "platform/linux/headless/headless_console.h"
 #include "platform/linux/headless/headless_session.h"
 #include "platform/linux/privacy/privacy_guard.h"
 #include "platform/linux/runtime_daemon.h"
+#include "platform/linux/x11_greeter.h"
 #endif
 
 #ifdef __APPLE__
@@ -61,25 +70,36 @@
 #ifdef _WIN32
 namespace {
 
-void EnsureConsoleForCli() {
-  static bool console_ready = false;
-  if (console_ready) {
-    return;
-  }
+bool IsCliStreamRedirected(DWORD id) {
+  const HANDLE handle = GetStdHandle(id);
+  if (!handle || handle == INVALID_HANDLE_VALUE) return false;
 
-  if (!AttachConsole(ATTACH_PARENT_PROCESS)) {
-    DWORD error = GetLastError();
-    if (error != ERROR_ACCESS_DENIED) {
-      AllocConsole();
-    }
+  const DWORD type = GetFileType(handle);
+  DWORD mode;
+  return type == FILE_TYPE_PIPE || type == FILE_TYPE_DISK ||
+         (type == FILE_TYPE_CHAR && !GetConsoleMode(handle, &mode));  // e.g. NUL
+}
+
+void EnsureConsoleForCli() {
+  // Check inherited streams before attaching. Scripts can redirect just one
+  // output and still expect the other to appear in the parent console.
+  const bool out_redirected = IsCliStreamRedirected(STD_OUTPUT_HANDLE);
+  const bool err_redirected = IsCliStreamRedirected(STD_ERROR_HANDLE);
+  if (out_redirected && err_redirected) return;
+
+  const bool in_redirected = IsCliStreamRedirected(STD_INPUT_HANDLE);
+  if (!AttachConsole(ATTACH_PARENT_PROCESS) &&
+      GetLastError() != ERROR_ACCESS_DENIED) {
+    // A headless caller may provide only one stream. Don't open a new window.
+    if (out_redirected || err_redirected || in_redirected) return;
+    if (!AllocConsole()) return;
   }
 
   FILE* stream = nullptr;
-  freopen_s(&stream, "CONOUT$", "w", stdout);
-  freopen_s(&stream, "CONOUT$", "w", stderr);
-  freopen_s(&stream, "CONIN$", "r", stdin);
+  if (!out_redirected) freopen_s(&stream, "CONOUT$", "w", stdout);
+  if (!err_redirected) freopen_s(&stream, "CONOUT$", "w", stderr);
+  if (!in_redirected) freopen_s(&stream, "CONIN$", "r", stdin);
   SetConsoleOutputCP(CP_UTF8);
-  console_ready = true;
 }
 
 void PrintServiceCliUsage() {
@@ -100,7 +120,8 @@ void PrintServiceCliUsage() {
       << "  --unattended-disable Stop the machine host and disable boot "
          "startup\n"
       << "  --unattended-status  Show machine host status and connection "
-         "credentials\n";
+         "credentials\n"
+      << "  --device-help        Show JSON device management commands\n";
 }
 
 std::filesystem::path GetSiblingServiceExecutablePath() {
@@ -148,8 +169,6 @@ void TryStartManagedWindowsService() {
 }
 
 int HandleServiceCliCommand(const std::string& command) {
-  EnsureConsoleForCli();
-
   if (command == "--service-help") {
     PrintServiceCliUsage();
     return 0;
@@ -242,9 +261,24 @@ static bool HasArgument(int argc, char* argv[], const char* argument) {
 
 static crossdesk::platform::InstanceResult AcquireInstance(
     crossdesk::platform::SingleInstanceGuard& guard,
-    crossdesk::platform::InstanceRole role) {
+    crossdesk::platform::InstanceRole role, bool login_launch = false) {
   std::string error;
-  const auto result = guard.TryAcquire(role, error);
+  auto result = guard.TryAcquire(role, error);
+#ifdef __linux__
+  // We already own the launcher lock. The X11 login service can still
+  // briefly own the client lock while it snapshots this user's settings.
+  if (login_launch && role == crossdesk::platform::InstanceRole::kClient) {
+    using namespace std::chrono_literals;
+    const auto deadline = std::chrono::steady_clock::now() + 3s;
+    while (result == crossdesk::platform::InstanceResult::kAlreadyRunning &&
+           std::chrono::steady_clock::now() < deadline) {
+      std::this_thread::sleep_for(50ms);
+      result = guard.TryAcquire(role, error);
+    }
+  }
+#else
+  (void)login_launch;
+#endif
   if (result == crossdesk::platform::InstanceResult::kAlreadyRunning) {
     std::cerr << "CrossDesk is already running for this user.\n";
   } else if (result == crossdesk::platform::InstanceResult::kError) {
@@ -341,6 +375,29 @@ static int RunApplication(int argc, char* argv[], bool login_launch) {
 }
 
 int main(int argc, char* argv[]) {
+#ifdef __linux__
+  const bool login_host = HasArgument(argc, argv, "--x11-login");
+  if (login_host && argc != 2) return 2;
+  if (argc == 2 && std::strcmp(argv[1], "--x11-login-eligible") == 0) {
+    crossdesk::PathManager paths("CrossDesk");
+    std::error_code error;
+    return getuid() && crossdesk::platform::InstalledLoginAutostart() &&
+        std::filesystem::is_regular_file(paths.GetCachePath() / "config.ini", error) ? 0 : 1;
+  }
+  if (argc == 2 && std::strcmp(argv[1], "--x11-login-profile") == 0) {
+    if (!crossdesk::X11Greeter::AuthorizedPeer(STDIN_FILENO)) return 1;
+    crossdesk::Render render;
+    return render.ServeX11LoginProfile();
+  }
+#endif
+#if CROSSDESK_HAS_DEVICE_CLI
+  if (argc > 1 && std::strncmp(argv[1], "--device-", 9) == 0) {
+#ifdef _WIN32
+    EnsureConsoleForCli();
+#endif
+    return crossdesk::device_cli::Run(argc, argv);
+  }
+#endif
 #ifdef _WIN32
   if (argc > 1 && std::strcmp(argv[1], "--windows-privacy-display-guard") == 0) {
     crossdesk::PathManager paths("CrossDesk");
@@ -500,6 +557,12 @@ int main(int argc, char* argv[]) {
   }
 #endif
 
+#ifdef __linux__
+  // Wait before taking the per-user lease so the administrator can provision
+  // the login identity with the ordinary device CLI while a desktop is active.
+  crossdesk::X11Greeter greeter;
+  if (login_host && !greeter.Wait()) return 1;
+#endif
   using crossdesk::platform::InstanceResult;
 #if CROSSDESK_HAS_UPDATER
   // Installer CLI commands above stay available during maintenance. Ordinary
@@ -522,11 +585,15 @@ int main(int argc, char* argv[]) {
     if (result != InstanceResult::kAcquired)
       return ExitForExistingInstance(result, !login_launch);
   }
-  const auto result = AcquireInstance(client_instance, InstanceRole::kClient);
+  const auto result = AcquireInstance(client_instance, InstanceRole::kClient, login_launch && !child);
   if (result != InstanceResult::kAcquired)
     return ExitForExistingInstance(result, !child && !login_launch);
 
 #ifdef __linux__
+  if (login_host) {
+    crossdesk::Render render;
+    return render.RunX11Login(greeter);
+  }
   const int exit_code = crossdesk::RunWithLinuxDisplay(
       argc, argv, [&] { return RunApplication(argc, argv, login_launch); }, [&] {
         crossdesk::PathManager paths("CrossDesk");

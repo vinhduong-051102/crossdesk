@@ -41,7 +41,16 @@ GuiRuntime::GuiRuntime()
 #ifdef _WIN32
             ScopedUserDesktopInputThread input_thread;
 #endif
-            return ApplyRemoteInput(id, action);
+            const auto result = ApplyRemoteInput(id, action);
+#ifndef __OHOS__
+            if (result == InputOutcome::applied &&
+                (action.focus_request || action.type == ControlType::display_id ||
+                 (action.type == ControlType::mouse && action.m.flag != MouseFlag::move) ||
+                 (action.type == ControlType::touch_frame && (action.contacts.empty() ||
+                   action.contacts.front().phase != TouchPhase::move))))
+              QueueTextFocus(id, action);
+#endif
+            return result;
           },
           [this](const std::string& id) {
 #ifdef _WIN32
@@ -80,6 +89,9 @@ GuiRuntime::~GuiRuntime() {
     automation_tasks_.clear();
   }
   remote_input_.Stop();
+#ifndef __OHOS__
+  StopTextFocus();
+#endif
 #if _WIN32
   windows_rdp_handoff_allowed_->store(false, std::memory_order_relaxed);
   windows_rdp_handoff_connected_->store(false, std::memory_order_relaxed);
@@ -93,7 +105,7 @@ GuiRuntime::~GuiRuntime() {
 }
 
 void GuiRuntime::SendRemoteInput(RemoteAction action, float wheel_delta, bool precise_scroll,
-                                 const std::string& relay_target) {
+                                 const std::string& relay_target, KeyboardSource keyboard_source) {
   const bool mouse = action.type == ControlType::mouse;
   if (mouse && keyboard_.DeferPointerForPaste(action, wheel_delta, precise_scroll)) return;
   const bool text = action.type == ControlType::text_input;
@@ -108,7 +120,8 @@ void GuiRuntime::SendRemoteInput(RemoteAction action, float wheel_delta, bool pr
   const bool releasing =
       (mouse && IsMouseButtonUp(action.m.flag)) ||
       (action.type == ControlType::keyboard && action.k.flag == KeyFlag::key_up) ||
-      (action.type == ControlType::keyboard_state && action.ks.pressed_count == 0);
+      (action.type == ControlType::keyboard_state && action.ks.pressed_count == 0 &&
+       action.keyboard_locks.Empty());
   const auto available = [](const auto& props) {
     return props && props->peer_ && !props->closing_ &&
            props->connection_status_ == MiniRtcConnectionConnected;
@@ -124,12 +137,14 @@ void GuiRuntime::SendRemoteInput(RemoteAction action, float wheel_delta, bool pr
   const bool wheel = mouse && (action.m.flag == MouseFlag::wheel_vertical ||
                                action.m.flag == MouseFlag::wheel_horizontal);
   if (mouse && !wheel) action.pointer_sequence = ++pointer_sequence_;
-  auto message = wheel ? std::string{} : action.to_json();
+  const bool map_keys = keyboard && keyboard_source == KeyboardSource::Physical;
+  auto message = (wheel || map_keys) ? std::string{} : action.to_json();
   const bool swap_macos_ctrl_cmd =
-      MacosModifierSwap::kSupported && keyboard && config_center_ &&
+      MacosModifierSwap::kSupported && map_keys && config_center_ &&
       config_center_->IsSwapMacosCtrlCmd();
   for (const auto& [id, props] : remote_sessions_) {
     if ((!group && id != target_id) || !available(props) || props->view_only_) continue;
+    if (props->capture_state_ != RemoteSession::CaptureState::Live) continue;
     if (!relay_target.empty()) {
       // A commit already resolved by the first controller can arrive after
       // requesting physical keys. Only the original Windows host may receive it.
@@ -145,7 +160,14 @@ void GuiRuntime::SendRemoteInput(RemoteAction action, float wheel_delta, bool pr
       const bool precise = precise_scroll && props->precise_wheel_supported_;
       const bool vertical = action.m.flag == MouseFlag::wheel_vertical;
       const auto& device = props->device_preference_key_;
-      const bool invert = vertical && config_center_->IsWheelInverted(device);
+      bool invert = vertical && config_center_->IsWheelInverted(device);
+#if defined(_WIN32) || defined(__APPLE__)
+      if (!vertical) {
+        // Positive X moves content right in winit, but scrolls the viewport right on Windows.
+        std::lock_guard version_lock(props->remote_version_mutex_);
+        invert = props->remote_platform_ == HostPlatform::Windows;
+      }
+#endif
       const int amount = props->scroll_.Consume(vertical, invert ? -wheel_delta : wheel_delta,
           config_center_->GetWheelSensitivityPercent(device),
           ScrollAccumulator::Clock::now(), precise);
@@ -156,31 +178,59 @@ void GuiRuntime::SendRemoteInput(RemoteAction action, float wheel_delta, bool pr
       scaled.mouse_display = action.mouse_display;
       scaled.m.s = precise ? 0 : amount;
       scaled.m.wheel_delta = precise ? amount : 0;
-#ifdef _WIN32
-      if (action.m.flag == MouseFlag::wheel_horizontal) {
-        std::lock_guard version_lock(props->remote_version_mutex_);
-        // winit negates WM_MOUSEHWHEEL. Windows injection expects the native sign.
-        if (props->remote_platform_ == HostPlatform::Windows) {
-          scaled.m.s = -scaled.m.s;
-        }
-      }
-#endif
       message = scaled.to_json();
     }
-    std::string remapped_message;
-    if (MacosModifierSwap::kSupported && keyboard) {
-      RemoteAction remapped = action;
-      bool changed;
+    if (map_keys) {
+      // Map separately for every member of a group. Do not hold the metadata
+      // mutex across transport calls, which may enter peer callbacks.
+      std::vector<KeyboardMapper::Edge> edges;
+      RemoteAction mapped{};
+      mapped.type = action.type;
       {
         std::lock_guard version_lock(props->remote_version_mutex_);
-        changed = props->modifier_swap_.Apply(remapped,
-            swap_macos_ctrl_cmd &&
-                MacosModifierSwap::AppliesTo(props->remote_platform_));
+        const bool swap = swap_macos_ctrl_cmd && MacosModifierSwap::AppliesTo(props->remote_platform_);
+        if (action.type == ControlType::keyboard_state) {
+          mapped.ks = action.ks;
+          props->key_mapper_.Reconcile(mapped.ks, props->key_profile_, swap);
+          // Focus can precede host information. Only Windows acts on the
+          // optional snapshot. Respect independent lock mappings per peer.
+          if (!action.keyboard_locks.Empty() &&
+              (props->remote_platform_ == HostPlatform::Windows ||
+               props->remote_platform_ == HostPlatform::Unknown)) {
+            mapped.keyboard_locks = action.keyboard_locks;
+            for (const auto& rule : props->key_profile_.rules) {
+              for (int vk : {rule.from.key, rule.to.key}) {
+                if (vk == kVkCapsLock) mapped.keyboard_locks.caps.reset();
+                if (vk == kVkNumLock) mapped.keyboard_locks.num.reset();
+                if (vk == kVkScrollLock) mapped.keyboard_locks.scroll.reset();
+              }
+            }
+          }
+        } else {
+          const auto& k = action.k;
+          edges = props->key_mapper_.Apply({k.key_value, k.scan_code, k.extended},
+              k.flag == KeyFlag::key_down, props->key_profile_, swap);
+        }
       }
-      if (changed) remapped_message = remapped.to_json();
+      auto& legacy = props->legacy_display_input_;
+      const bool use_legacy = legacy.Target() >= 0 && !props->display_input_supported_;
+      if (use_legacy && !focus_on_stream_window_ && !releasing)
+        legacy.Select(props->peer_, props->selected_display_);
+      const auto send = [&mapped, &legacy, use_legacy, &session = *props] {
+        const auto bytes = mapped.to_json();
+        const int result = use_legacy ? legacy.Send(session.peer_, bytes, false, false)
+            : MiniRtcSendReliableDataFrame(session.peer_, bytes.data(), bytes.size(),
+                                           session.keyboard_label_.c_str());
+        if (result != 0) LOG_WARN("Send remote keyboard input failed, ret={}", result);
+      };
+      if (action.type == ControlType::keyboard_state) send();
+      for (const auto& [key, down] : edges) {
+        mapped.k = {key.key_value, key.scan_code, key.extended, down ? key_down : key_up};
+        send();
+      }
+      continue;
     }
-    const std::string& payload =
-        remapped_message.empty() ? message : remapped_message;
+    const auto& payload = message;
     if (mouse) {
       std::lock_guard cursor_lock(props->remote_cursor_state_mutex_);
       props->cursor_presentation_.NoteInput(SDL_GetTicks());
@@ -440,6 +490,10 @@ bool GuiRuntime::UpdateNetworkTime() {
 }
 
 int GuiRuntime::CreateConnectionPeer() {
+#if defined(__linux__) && !defined(__OHOS__)
+  // The service still owns this device ID until the login viewers leave.
+  if (x11_desktop_) return 0;
+#endif
   if (!managed_host_frontend_ && server_switching_) return 0;
   // A managed GUI uses the service registration for its cloud endpoint.
   if (!managed_host_frontend_ && !IdConnectionsAllowed()) return 0;
@@ -609,6 +663,13 @@ int GuiRuntime::CreateConnectionPeer() {
 #endif
   }
   if (peer_) {
+#if CROSSDESK_HAS_DEVICE_CLI
+    // One-shot device management needs signaling only. Never initialize
+    // capture or accept a remote session from a CLI process.
+    if (device_cli_only_) {
+      return MiniRtcInitRegistration(peer_, [](const MiniRtcSessionSignal*, void*) { return -1; });
+    }
+#endif
     LOG_INFO("Create peer instance successful");
     LOG_DEBUG("Local client id: [{}]", client_id_);
 #ifdef _WIN32
@@ -636,7 +697,7 @@ int GuiRuntime::CreateConnectionPeer() {
     // An incoming connection snapshots the stream names as soon as signaling
     // starts. Register them before Init can deliver the first join.
     devices_.EnsureCaptureReady();
-    RegisterStreams(peer_, std::max<size_t>(1, devices_.display_info_list().size()));
+    RegisterStreams(peer_, std::max<size_t>(1, devices_.DisplayStreamCount()));
     MiniRtcAddDataStream(peer_, web_clipboard::kStream, true);
     MiniRtcSetDiagnosticDirectory(peer_, DiagnosticDirectory().c_str());
     const auto announcement_cache = path_manager_->GetCachePath() / "announcement_catalog";

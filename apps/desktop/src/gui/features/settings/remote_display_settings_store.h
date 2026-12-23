@@ -19,6 +19,7 @@ namespace crossdesk {
 struct ToolbarPreferences {
   bool privacy_screen = false;
   bool audio = true;
+  bool microphone = false;
   bool fullscreen = false;
   bool lock_remote = false;
 };
@@ -27,8 +28,10 @@ class RemoteDisplaySettingsStore {
 public:
   bool Load(const std::filesystem::path &path);
   std::vector<DisplayResolutionPreference> GetResolutions(const std::string &device) const;
+  bool FollowsController(const std::string &device, const std::string &display_key) const;
   bool RememberResolution(const std::string &device,
-                          const DisplayResolutionPreference &preference);
+                          const DisplayResolutionPreference &preference,
+                          bool follow_controller = false);
 
   std::optional<VideoSettings> GetVideoSettings(const std::string &device) const;
   bool RememberVideoSettings(const std::string &device, const VideoSettings &settings);
@@ -38,17 +41,11 @@ public:
                               bool ToolbarPreferences::*setting, bool enabled);
 
 private:
-  using Resolutions = std::map<std::string, std::vector<DisplayResolutionPreference>>;
-  using VideoPreferences = std::map<std::string, VideoSettings>;
-  using Toolbars = std::map<std::string, ToolbarPreferences>;
-  bool Save(const Resolutions &resolutions, const VideoPreferences &video,
-            const Toolbars &toolbars) const;
-
   mutable std::mutex mutex_;
   std::filesystem::path path_;
-  Resolutions resolutions_;
-  VideoPreferences video_;
-  Toolbars toolbars_;
+  std::map<std::string, std::vector<DisplayResolutionPreference>> fixed_resolutions_;
+  std::map<std::string, VideoSettings> video_;
+  std::map<std::string, ToolbarPreferences> toolbars_;
 };
 
 } // namespace crossdesk

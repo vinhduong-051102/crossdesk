@@ -46,7 +46,10 @@ enum ControlType {
   display_windows = 21,
   disconnect_lock_request = 22,
   disconnect_lock_result = 23,
+  text_focus = 24,
 };
+
+enum class TextFocusState { unknown, editable, not_editable, secure };
 
 enum class MicrophoneState { off, ready, busy, unavailable };
 struct MicrophoneControl {
@@ -97,6 +100,14 @@ enum ServiceCommandFlag { send_sas = 0, lock_workstation };
 // Largest relative displacement accepted from one packet, in host pixels.
 inline constexpr float kMaxRelativeMouseDelta = 10000.0f;
 
+// Legacy wheel steps are signed. Allow the CLI's 10 x 120 maximum while
+// bounding the number of button pairs X11 emits for a single action.
+inline constexpr int kMaxWheelSteps = 1200;
+
+constexpr bool ValidWheelSteps(int steps) {
+  return steps >= -kMaxWheelSteps && steps <= kMaxWheelSteps;
+}
+
 // stationary is used only in reconstructed host frames.
 enum class TouchPhase { down, move, up, cancel, stationary };
 inline constexpr int kMaxTouchContacts = 10;
@@ -146,6 +157,15 @@ struct KeyboardState {
   uint32_t seq;
   std::size_t pressed_count;
   KeyboardStateKey pressed_keys[kMaxKeyboardStateKeys];
+};
+
+// A controller can report a subset of the locks. Unknown is distinct from off.
+struct KeyboardLocks {
+  std::optional<bool> caps;
+  std::optional<bool> num;
+  std::optional<bool> scroll;
+
+  bool Empty() const { return !caps && !num && !scroll; }
 };
 
 // Optional presentation metadata. Zero preserves pre-metadata peers' behavior.
@@ -200,6 +220,7 @@ struct CursorImage {
   int32_t hotspot_y = 0;
   float scale_factor = 1.0f;
   std::string data;  // Base64-encoded PNG.
+  std::string and_xor_mask{};  // Optional Base64-encoded monochrome cursor planes.
 };
 
 enum class HostPlatform { Unknown, Windows, MacOS, Linux, IOS, Android, HarmonyOS };
@@ -227,6 +248,7 @@ struct HostInfo {
   bool supports_high_frame_rate;
   bool supports_video_codec_status;
   bool supports_text_input;
+  bool supports_text_focus;
   bool supports_relative_mouse;
   bool supports_precise_wheel;
   bool supports_side_buttons;
@@ -249,6 +271,7 @@ struct HostInfo {
   bool supports_file_clipboard;
   bool supports_clipboard_folders;
   bool supports_clipboard_images;
+  bool supports_file_paste_request;
   int file_clipboard_version;
   // A controller advertises this after its cursor receiver is ready.
   bool supports_cursor_image;
@@ -258,6 +281,7 @@ struct HostInfo {
 struct ServiceStatus {
   bool available;
   char interactive_stage[32];
+  bool elevated_input_blocked;
 };
 
 struct ServiceCommand {
@@ -282,6 +306,7 @@ struct PrivacyStatus {
   // Monotonic event counter retained across status heartbeats and recovery.
   uint32_t local_unlock_revision;
   bool physical_displays_off;
+  bool lock_screen_supported;
 };
 
 struct VideoSettings {
@@ -329,15 +354,34 @@ struct RemoteAction {
   // Absence means the host only knows the legacy supports_text_input flag.
   std::optional<bool> prefers_ime_keys;
 
+  // Only an initial keyboard_state snapshot requests a lock state change.
+  // Absent on ordinary heartbeats, releases and legacy peers.
+  KeyboardLocks keyboard_locks;
+
   // Only hosts supporting a one-time lock advertise their disconnect policy.
   std::optional<bool> lock_on_disconnect;
   bool other_controllers_connected = false;
+  // A single shared capture can temporarily pin every viewer to one stream.
+  // Absent for hosts that let the viewer choose its own output.
+  std::optional<int> fixed_display;
+  // Single-capture hosts report the actual stream even when switching is
+  // allowed. Changing the capture epoch invalidates previous observations.
+  // Zero means that no session is attached during the handoff.
+  std::optional<int> active_display;
+  std::optional<uint32_t> capture_epoch;
   uint32_t lock_request_id = 0;
   bool lock_accepted = false;
+
+  // An opt-in query travels with the release, ordered after its matching press.
+  uint32_t focus_request = 0;
+  int focus_display = -1;
+  TextFocusState focus_state = TextFocusState::unknown;
 
   // Optional order of pointer events across the motion and reliable streams.
   uint64_t pointer_sequence = 0;
   int mouse_display = -1;  // An absolute pointer target, or the host-selected display.
+  // An absolute left release can request a minimum press for polling apps.
+  bool mouse_click_compatibility = false;
 
   // Committed UTF-8 text. Kept outside the POD union for automatic ownership.
   std::string text;

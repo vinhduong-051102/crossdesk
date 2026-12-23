@@ -1,0 +1,9 @@
+[Unit]
+Description=CrossDesk X11 greeter connections
+
+[Socket]
+ListenSequentialPacket=/run/crossdesk-x11-profile.sock
+SocketMode=0600
+Accept=yes
+MaxConnections=2
+RemoveOnStop=yes

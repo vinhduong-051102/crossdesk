@@ -1,6 +1,7 @@
 #include <algorithm>
 
 #include <display_stream_id.h>
+#include <system_audio_stream.h>
 
 #include "rd_log.h"
 #ifdef _WIN32
@@ -18,8 +19,7 @@ void GuiRuntime::RegisterStreams(MiniRtcPeerPtr* peer, size_t displays) {
     const auto id = MakeDisplayStreamId(i);
     MiniRtcAddVideoStream(peer, id.c_str());
   }
-  MiniRtcAddAudioStreamWithContentType(peer, audio_label_.c_str(),
-                                       MiniRtcAudioContentTypeSystemAudio);
+  system_audio::Register(peer, audio_label_.c_str());
   MiniRtcAddDataStream(peer, data_label_.c_str(), false);
   for (const auto& label :
        {mouse_label_, std::string(kCursorImageStream), keyboard_label_, control_data_label_, file_label_,
@@ -88,6 +88,12 @@ void GuiRuntime::InitializeLan() {
   hooks.error = [this](const std::string& error) {
     if (!lan_stopping_ && !stopping_) lan_error_ = error;
   };
+  if (power_endpoint_) {
+    hooks.power = [this](const auto& session, auto message) {
+      power_.Receive(std::move(message), session);
+    };
+    hooks.power_closed = [this](const auto& session) { power_.Closed(session); };
+  }
   hooks.prepare = [this](const std::shared_ptr<lan::Session>& session) {
     if (stopping_ || lan_stopping_) throw std::runtime_error("LAN session cancelled");
     auto events = std::make_shared<PeerEventHandler>(*this, session->incoming && !unattended_host_ ? thumbnail_ : nullptr);
@@ -122,7 +128,7 @@ void GuiRuntime::InitializeLan() {
     if (session->incoming) {
       if (devices_.EnsureCaptureReady() != 0)
         throw std::runtime_error("Capture initialization failed");
-      displays = devices_.display_info_list().size();
+      displays = devices_.DisplayStreamCount();
     } else {
       params.on_receive_video_frame = PeerEventHandler::OnReceiveVideoBuffer;
       auto props = FindRemoteSession(session->key);
@@ -156,11 +162,15 @@ void GuiRuntime::InitializeLan() {
       it->second->peer_ = session->peer;
   };
   hooks.connected = [this](const std::shared_ptr<lan::Session>& session) {
-    if (!session->incoming && lan::IsDnsName(session->target.address)) {
+    if (!session->incoming) {
       if (auto props = FindRemoteSession(session->key);
           props && props->history_store_) {
-        props->history_generation_ = props->history_store_->ClaimRecordGeneration(
-            props->lan_record_id_, props->history_generation_);
+        if (lan::IsDnsName(session->target.address))
+          props->history_generation_ = props->history_store_->ClaimRecordGeneration(
+              props->lan_record_id_, props->history_generation_);
+        if (!props->used_temporary_password_)
+          power_.policy.RememberPin({props->lan_record_id_, "lan", session->target.address,
+                                     session->channel->peer_fingerprint, session->target.port});
       }
     }
     auto events =
@@ -509,9 +519,7 @@ void GuiRuntime::BeginShutdown() {
   if (stopping_) return;
   stopping_ = true;
   StopMicrophone();
-#ifdef _WIN32
-  session_microphone_defaults_.SetSharing(false);
-#endif
+  UpdateMicrophoneDefaults();
   shutdown_report_at_ =
       std::chrono::steady_clock::now() + std::chrono::seconds(5);
   if (lan_) lan_->Stop();
@@ -521,7 +529,7 @@ void GuiRuntime::BeginShutdown() {
 bool GuiRuntime::ShutdownDrained() {
   TickLan();
   HandleSessionCleanup();
-  const bool drained =
+  const bool drained = UpdateMicrophoneDefaults() != MicrophoneInputStatus::pending &&
       (!lan_ || lan_->Quiescent()) && !connection_peer_cleanup_.valid() &&
       session_cleanup_tasks_.empty() && controller_cleanup_tasks_.empty();
   if (drained) {

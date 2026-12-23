@@ -23,8 +23,6 @@ class CudaDriver {
   static const CudaDriver* Get();
   bool Check(CUresult result, const char* operation) const;
 
-  decltype(&cuInit) init = nullptr;
-  decltype(&cuDeviceGetCount) device_get_count = nullptr;
   decltype(&cuDeviceGet) device_get = nullptr;
   CUresult(CUDAAPI* context_create)(CUcontext*, unsigned int, CUdevice) = nullptr;
   decltype(&cuCtxDestroy) context_destroy = nullptr;
@@ -37,6 +35,7 @@ class CudaDriver {
   decltype(&cuMemcpy2DAsync) memcpy_2d_async = nullptr;
   decltype(&cuStreamCreate) stream_create = nullptr;
   decltype(&cuStreamDestroy) stream_destroy = nullptr;
+  decltype(&cuStreamQuery) stream_query = nullptr;
   decltype(&cuStreamSynchronize) stream_synchronize = nullptr;
   CUresult(CUDAAPI* register_gl_buffer)(CUgraphicsResource*, unsigned int,
                                        unsigned int) = nullptr;

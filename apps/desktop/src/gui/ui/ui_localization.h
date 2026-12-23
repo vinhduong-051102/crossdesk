@@ -256,6 +256,8 @@ inline int ApplyMainWindowStrings(
   strings.set_mute_local_audio(Text(localization::mute_local_audio[language]));
   strings.set_capture_all_audio_outputs(Text(localization::capture_all_audio_outputs[language]));
   strings.set_capture_all_audio_outputs_hint(Text(localization::capture_all_audio_outputs_hint[language]));
+  strings.set_auto_switch_microphone_input(Text(localization::auto_switch_microphone_input[language]));
+  strings.set_auto_switch_microphone_input_hint(Text(localization::auto_switch_microphone_input_hint[language]));
   strings.set_privacy_on_connect(Text(localization::privacy_on_connect[language]));
   strings.set_lock_on_disconnect(Text(localization::lock_on_disconnect[language]));
   strings.set_keyvault_enable(Text(localization::keyvault_enable[language]));
@@ -322,6 +324,7 @@ inline int ApplyMainWindowStrings(
   strings.set_download(Text(localization::manual_download[language]));
   strings.set_install_update(Text(localization::install_update[language]));
   strings.set_retry_update(Text(localization::retry_update[language]));
+  strings.set_update_waiting(Text(localization::update_download_retry[language]));
   strings.set_install_update_confirm(
       Text(localization::install_update_confirm[language]));
   strings.set_input_password(Text(localization::input_password[language]));
@@ -410,13 +413,35 @@ inline int ApplyStreamWindowStrings(
   strings.set_resume_control(Text(localization::Literal("恢复控制", language)));
   strings.set_settings(Text(localization::settings[language]));
   strings.set_game_mode(Text(localization::Literal("游戏模式", language)));
-  strings.set_exit_game_mode(Text(localization::Literal("退出游戏模式", language)));
-  strings.set_game_mode_exit_hint(Text(localization::Literal("按 Esc 退出游戏模式", language)));
+#ifdef __APPLE__
+  constexpr auto exit_shortcut = "Control+Option+Return";
+#else
+  constexpr auto exit_shortcut = "Ctrl+Alt+Enter";
+#endif
+  strings.set_exit_game_mode(Text(localization::Literal("退出游戏模式", language) + " (" + exit_shortcut + ")"));
+  auto exit_hint = localization::Literal("按 {0} 退出游戏模式", language);
+  if (const auto pos = exit_hint.find("{0}"); pos != std::string::npos)
+    exit_hint.replace(pos, 3, exit_shortcut);
+  strings.set_game_mode_exit_hint(Text(exit_hint));
   strings.set_mouse_sensitivity(Text(localization::mouse_sensitivity[language]));
   strings.set_wheel_sensitivity(Text(localization::wheel_sensitivity[language]));
+  strings.set_keyboard(Text(localization::Literal("键盘", language)));
+  auto& mapping = window->template global<ui::MappingStrings>();
+  mapping.set_title(Text(localization::Literal("按键映射", language)));
+  mapping.set_source(Text(localization::Literal("本地按键", language)));
+  mapping.set_target(Text(localization::Literal("远端按键", language)));
+  mapping.set_scheme(Text(localization::Literal("映射方案", language)));
+  mapping.set_plain(Text(localization::Literal("原始按键", language)));
+  mapping.set_shortcuts(Text(localization::Literal("快捷键习惯", language)));
+  mapping.set_physical(Text(localization::Literal("物理位置", language)));
+  mapping.set_custom(Text(localization::Literal("自定义", language)));
+  mapping.set_reset(Text(localization::Literal("恢复默认", language)));
+  mapping.set_save(Text(localization::Literal("保存", language)));
+  mapping.set_cancel(Text(localization::Literal("取消", language)));
+  mapping.set_device(Text(localization::Literal("仅此设备", language)));
+  mapping.set_notice(Text(localization::Literal("部分快捷键可能只在本机生效，远端不会响应。", language)));
   strings.set_invert_wheel(Text(localization::invert_wheel[language]));
   strings.set_global_keyboard_hook(Text(localization::Literal("转发系统快捷键（全局键盘钩子）", language)));
-  strings.set_swap_macos_ctrl_cmd(Text(localization::stream_swap_ctrl_cmd[language]));
   strings.set_video_settings_unavailable(
       Text(localization::video_settings_unavailable[language]));
   strings.set_video_quality(Text(localization::video_quality[language]));
@@ -440,6 +465,9 @@ inline int ApplyStreamWindowStrings(
   strings.set_clipboard_global_off(Text(localization::Literal("请先在设置中开启剪贴板同步", language)));
   strings.set_mute(Text(localization::mute[language]));
   strings.set_select_file(Text(localization::select_file[language]));
+  strings.set_file_browser_tooltip(Text(localization::Literal("文件传输", language) + "\n" +
+      localization::Literal("打开后，对方可在本次连接中浏览本机目录并发送文件。", language)));
+  strings.set_file_request_hint(Text(localization::Literal("对方希望传输文件，请点击文件夹按钮。", language)));
   strings.set_show_stats(
       Text(localization::show_net_traffic_stats[language]));
   strings.set_hide_stats(
@@ -467,8 +495,7 @@ inline int ApplyStreamWindowStrings(
   strings.set_stats_in(Text(localization::in[language]));
   strings.set_stats_out(Text(localization::out[language]));
   strings.set_stats_loss_rate(Text(localization::loss_rate[language]));
-  strings.set_display_fps_label(Text(localization::Literal("显示帧率", language)));
-  strings.set_decode_fps_label(Text(localization::Literal("解码帧率", language)));
+  strings.set_fps_label(Text(localization::Literal("帧率", language)));
   strings.set_target_fps_label(Text(localization::Literal("目标帧率", language)));
   strings.set_stats_resolution(Text(localization::resolution[language]));
   strings.set_stats_video_latency(Text(localization::video_latency[language]));

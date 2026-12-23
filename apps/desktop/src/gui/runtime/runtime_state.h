@@ -83,7 +83,7 @@ struct PeerState {
   MiniRtcPeerPtr *peer_reserved_ = nullptr;
   std::string video_primary_label_ = "primary_display";
   std::string video_secondary_label_ = "secondary_display";
-  std::string audio_label_ = "audio";
+  std::string audio_label_ = kHostAudioStream;
   std::string data_label_ = kDataStream;
   std::string mouse_label_ = kMouseStream;
   std::string keyboard_label_ = kKeyboardStream;
@@ -116,7 +116,6 @@ struct PlatformIntegrationState {
   bool local_service_status_received_ = false;
   std::atomic<bool> local_service_available_{false};
   std::string local_interactive_stage_;
-  uint32_t last_local_secure_input_block_log_tick_ = 0;
   uint32_t last_windows_service_status_tick_ = 0;
   uint32_t optimistic_windows_secure_desktop_until_tick_ = 0;
 #if CROSSDESK_PORTABLE
@@ -247,8 +246,12 @@ struct ConnectionState {
 #ifdef __APPLE__
     std::optional<bool> advertised_key_events;
     std::chrono::steady_clock::time_point keyboard_retry_at{};
+    bool NeedsLegacyImeHint() const {
+      return platform == HostPlatform::Windows || platform == HostPlatform::Linux;
+    }
     std::optional<bool> PrefersImeKeys(bool prefer_key_events) const {
-      if (platform == HostPlatform::Windows || platform == HostPlatform::Linux)
+      if (NeedsLegacyImeHint() || platform == HostPlatform::Android ||
+          platform == HostPlatform::IOS || platform == HostPlatform::HarmonyOS)
         return prefer_key_events;
       return std::nullopt;
     }

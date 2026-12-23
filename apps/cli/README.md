@@ -70,7 +70,7 @@ crossdesk-cli 123456789 --display 1
 
 在只能通过代理出网的终端上，可使用 `crossdesk-cli 123456789 --proxy http://proxy.example:8080`。也可以通过环境变量 `CROSSDESK_NETWORK_PROXY` 提供 HTTP 或 SOCKS5 地址。需要认证时，分别使用 `CROSSDESK_PROXY_USERNAME` 和 `CROSSDESK_PROXY_PASSWORD`，避免把密码放在地址或命令行中。MCP 会将这些变量传给原生客户端。代理需允许 ID 信令服务和 TURN 中继。
 
-默认请求 `high` 画质（最高 1920 × 1080）和清晰度优先策略，`--display` 的索引从 `0` 开始。交互 CLI 默认本地输出目标为 30 FPS，远端供帧会随输出耗时自适应；显式 `--fps` 固定目标和相应预览请求，各帧率下均优先保持分辨率，实际画质与帧率仍取决于设备、终端与链路。更多参数见 [主 README](../../README_ZH.md#cli) 和 [终端使用指南](docs/terminal-client.md)。
+默认请求 `high` 画质（最高 1920 × 1080）和清晰度优先策略，`--display` 的索引从 `0` 开始。交互 CLI 默认本地输出目标为 30 FPS，远端供帧会随输出耗时自适应；显式 `--fps` 固定目标和相应预览请求，各帧率下均优先保持分辨率，实际画质与帧率仍取决于设备、终端与链路。更多参数见 [主 README](../../docs/README_ZH.md#cli) 和 [终端使用指南](docs/terminal-client.md)。
 
 ## 查看、控制与退出
 
@@ -91,7 +91,9 @@ crossdesk-cli 123456789 --display 1
 
 ## 功能范围与更多帮助
 
-CLI 仅控制远程电脑，不提供音频播放、文件传输、剪贴板同步或 IP 直连，也不能连接开启可信设备限制的电脑。被控端需要有可用桌面，自托管服务器需支持 CLI 临时身份。
+终端视图和 `bridge` 使用设备 ID 连接，不提供音频播放、文件传输或剪贴板同步。被控端需要有可用桌面，自托管服务器需支持 CLI 临时身份。CLI 暂不支持需要可信设备配对的连接。
+
+原生 `agent` 和 [CrossDesk MCP](../mcp/README.md#用户连接流程) 还支持局域网或 VPN 内的 IP 直连。被控电脑开启 IP 直连后，使用其地址和独立的六位密码即可连接，无需信令服务器。集成方式见 [自动化协议](docs/automation-protocol.md#direct-ip)。
 
 - [终端使用指南](docs/terminal-client.md)：参数、显示、输入、Pi 扩展和故障排查。
 - [npm 安装与分发](docs/npm-distribution.md)：平台要求、旧版迁移、打包和发布。

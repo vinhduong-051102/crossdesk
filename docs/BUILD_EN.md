@@ -60,12 +60,12 @@ Install Xcode and its command-line tools, plus Xmake, then run:
 ```bash
 git clone --recurse-submodules https://github.com/kunkundi/crossdesk.git
 cd crossdesk
-xmake f -c -m release --target_minver=14.0 --CROSSDESK_VERSION=1.4.3 --USE_CUDA=false -y
+xmake f -c -m release --target_minver=13.0 --CROSSDESK_VERSION=1.4.3 --USE_CUDA=false -y
 xmake b -vy crossdesk
 xmake r crossdesk
 ```
 
-The current CI sets macOS 14.0 as the minimum target for both Intel and Apple Silicon. Check the [workflow](../.github/workflows/build.yml) for its Xcode/SDK versions. Package with the script matching your architecture:
+The current CI sets macOS 13.0 as the minimum target for both Intel and Apple Silicon. Check the [workflow](../.github/workflows/build.yml) for its Xcode/SDK versions. Package with the script matching your architecture:
 
 ```bash
 # Apple Silicon
@@ -224,13 +224,13 @@ enabled at build time) when it is unavailable.
 ## Common build options
 
 ```text
---USE_CUDA=true/false: Enable CUDA hardware codec acceleration, disabled by default
+--USE_CUDA=true/false: Enable CUDA hardware codec acceleration, disabled by default. NVENC encoding requires an NVIDIA driver that supports the Video Codec SDK 12.0 API.
 --USE_WAYLAND=true/false: Enable Wayland/PipeWire capture on Linux, disabled by default
 --USE_DRM=true/false: Enable DRM capture on Linux, disabled by default
 --CROSSDESK_PORTABLE=true/false: Build the portable variant, disabled by default
 --CROSSDESK_VERSION=xxx: Set the CrossDesk version
 --CROSSDESK_UPDATE_PUBLIC_KEY=xxx: Optional Ed25519 update verification key, 64 lowercase hex characters; empty by default, disabling in-app update installation
---MINIRTC_ENABLE_AOM=true/false: Build the optional libaom backend, disabled by default. AV1 software fallback uses SVT-AV1 and dav1d.
+--MINIRTC_ENABLE_AOM=true/false: Enable libaom AV1 spatial and temporal layers (L2T2) for native senders. Off by default. SVT-AV1 temporal layers (L1T2) and dav1d reception work with this option off.
 
 # Example
 xmake f --CROSSDESK_VERSION=1.4.3 --USE_CUDA=true
@@ -373,3 +373,12 @@ The native controller is a separate Gradle project in `apps/android`, targeting 
 [Android CI](../.github/workflows/build-android.yml) runs on relevant pull requests, from the main workflow, or manually. It uploads a Debug APK signed with a temporary debug key and an unsigned Release APK. It checks the package name, version, arm64 architecture, 16 KB alignment, privacy policy, source metadata and Debug signature. Run lint, unit tests and device tests locally as needed.
 
 Both combined and standalone Android tag releases use the [signing workflow](../.github/workflows/sign-android.yml) to publish an installable Release APK. To install the unsigned CI artifact yourself, follow the [Release signing instructions](../apps/android/README.md#release-签名) first.
+
+## Workflow action lockfile
+
+[`.github/workflows/actions.lock`](../.github/workflows/actions.lock) records the commit of every action the workflows use, and every action a workflow uses must have an entry in it. After adding or changing a `uses:` line, regenerate it from the repository root with the GitHub CLI extension and commit it with the change:
+
+```bash
+gh extension install github/gh-actions-lock   # once
+gh actions-lock
+```

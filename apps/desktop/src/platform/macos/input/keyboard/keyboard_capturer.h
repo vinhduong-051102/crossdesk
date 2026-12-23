@@ -9,7 +9,9 @@
 
 #include <ApplicationServices/ApplicationServices.h>
 
+#include <chrono>
 #include <functional>
+#include <optional>
 #include <unordered_map>
 
 #include "captured_key_press.h"
@@ -32,6 +34,7 @@ class PlatformKeyboardCapturer final : public KeyboardCapturer {
            (!releases_.port || releases_.Enabled());
   }
   bool HandleWindowKey(CGEventRef event);
+  static KeyboardKey ResolveTypingKey(CGKeyCode key, CGEventRef event);
   void SetSystemKeyCallback(std::function<bool(MacSystemKey)> callback) {
     on_system_key_ = std::move(callback);
   }
@@ -41,10 +44,14 @@ class PlatformKeyboardCapturer final : public KeyboardCapturer {
   int SendKeyboardCommand(int key_code, bool is_down,
                           uint32_t scan_code = 0,
                           bool extended = false) override;
+  int SendKeyWithModifiers(const KeyboardKey& key, bool down, CGEventFlags modifiers);
   bool ConsumeLocalFullscreenKey(CGKeyCode key_code, CGEventRef event,
                                  bool is_down);
   void ForwardModifierChange(CGKeyCode key_code, CGEventFlags flags,
                              CGEventTimestamp time);
+  void ObserveCapsLock(CGKeyCode key, CGEventType type, CGEventRef event,
+                       CGEventFlags flags);
+  void FlushPendingCapsLock(std::chrono::steady_clock::time_point now);
   void ForwardKey(CGKeyCode native, KeyboardKey key, bool down, CGEventTimestamp time,
                   CGEventFlags flags);
   bool HasCapturedKey(CGKeyCode key) const { return presses_.count(key) != 0; }
@@ -55,6 +62,9 @@ class PlatformKeyboardCapturer final : public KeyboardCapturer {
                             CGEventType type, int changing_key = -1);
 
  private:
+  void ForwardCapsLock(bool locked);
+  bool InjectedCapsLockActive() const;
+  static CGEventRef CreateExtendedKeyEvent(int vk, bool down, CGEventFlags modifiers);
   struct KeyPress : CapturedKeyPress<CGEventTimestamp> {
     KeyPress(KeyboardKey key, CGEventTimestamp time, CGEventFlags modifiers = 0)
         : CapturedKeyPress{key, time}, inferred_modifiers(modifiers) {}
@@ -80,11 +90,11 @@ class PlatformKeyboardCapturer final : public KeyboardCapturer {
   UInt32 dead_key_state_ = 0;
   CGEventFlags captured_modifier_sides_ = 0;
   CGEventFlags forwarded_modifier_sides_ = 0;
-
- public:
   bool caps_lock_flag_ = false;
-  int fn_key_code_ = 0x3F;
-  MacKeyboardModifierState injected_modifier_state_;
+  std::optional<std::chrono::steady_clock::time_point> caps_lock_deadline_;
+  MacKeyboardModifierState standalone_modifiers_;
+  bool injected_caps_lock_ = false;
+  std::chrono::steady_clock::time_point caps_lock_settle_until_{};
 };
 }  // namespace crossdesk
 #endif

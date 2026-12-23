@@ -216,7 +216,8 @@ bool PlatformKeyboardCapturer::CaptureLayoutText(int x11_keycode, KeyboardLayout
   const auto cp = xkb_keysym_to_utf32(symbol);
   if (cp <= 0x20 || (cp >= 0x7f && cp < 0xa0)) return false;
   if (typing_key && !(capture_xkb_state_ & consumed & ~(ShiftMask | LockMask))) {
-    *typing_key = ImeTypingKey(cp, capture_xkb_state_ & ShiftMask, mode);
+    *typing_key = ImeTypingKey(cp, capture_xkb_state_ & ShiftMask, mode,
+                              (capture_xkb_state_ & LockMask) != 0);
     if (*typing_key) return false;
   }
   char utf8[8];
@@ -293,7 +294,17 @@ void PlatformKeyboardCapturer::CaptureKey(int source_id, int x11_keycode,
   }
   if (found == captured_keys_.end()) {
     KeyboardKey key;
-    if (is_down && TranslatesLayoutKeys(mode) && on_text_ &&
+    const auto mapping = mapped_keys_->Read();
+    const auto held_vk = [this](int vk) {
+      return std::any_of(captured_keys_.begin(), captured_keys_.end(),
+                         [vk](const auto& p) { return p.second.key.key_code == vk; });
+    };
+    const bool mapped = is_down && TranslatesLayoutKeys(mode) &&
+        (mapping->ShortcutHeld(held_vk) || mapping->Matches(
+            X11PhysicalKey(capture_display_, x11_keycode).key_code, capture_xkb_state_ & ControlMask,
+            capture_xkb_state_ & ShiftMask, capture_xkb_state_ & Mod1Mask, capture_xkb_state_ & Mod4Mask));
+    if (mapped) ResetCompose();
+    if (!mapped && is_down && TranslatesLayoutKeys(mode) && on_text_ &&
         CaptureLayoutText(x11_keycode, mode, &key.key_code)) {
       captured_keys_.emplace(identity, CapturedKeyPress<uint32_t>{{}, time});
       return;
@@ -520,6 +531,17 @@ bool PlatformKeyboardCapturer::UseWaylandPortal() {
     use_wayland_portal_ = InitWaylandPortal();
   }
   return use_wayland_portal_;
+}
+
+bool PlatformKeyboardCapturer::NeedsKeyRepeatRelease() {
+  if (!display_ || IsWaylandSession()) return false;
+
+  // xorgxrdp can turn off core auto-repeat after the session starts. XTEST
+  // presses of an already held key then produce no new application event.
+  std::lock_guard<std::mutex> lock(x11_injection_mutex_);
+  XKeyboardState state{};
+  return x11_xtest_available_ && XGetKeyboardControl(display_, &state) &&
+         state.global_auto_repeat == AutoRepeatModeOff;
 }
 
 int PlatformKeyboardCapturer::SendKeyboardCommand(int key_code, bool is_down,

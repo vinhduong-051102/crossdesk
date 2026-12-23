@@ -52,7 +52,8 @@ class ConfigCenter {
   enum class LANGUAGE {
     CHINESE = 0, ENGLISH = 1, RUSSIAN = 2, TRADITIONAL_CHINESE = 3,
     JAPANESE = 4, KOREAN = 5, GERMAN = 6, FRENCH = 7, SPANISH = 8,
-    BRAZILIAN_PORTUGUESE = 9, TURKISH = 10, HEBREW = 11, VIETNAMESE = 12, SYSTEM = 13
+    BRAZILIAN_PORTUGUESE = 9, TURKISH = 10, HEBREW = 11, VIETNAMESE = 12,
+    ARABIC = 13, SYSTEM = 14
   };
   // config.ini and numeric console commands reserve 10 for "follow system".
   static constexpr int kSystemLanguageSetting = 10;
@@ -71,6 +72,14 @@ class ConfigCenter {
     FORCE_TCP = MiniRtcTurnForceTcp,
     FORCE_UDP_TCP = MiniRtcTurnForceUdpTcp
   };
+  // Both the script interface and the interactive console use these names.
+  static constexpr std::array kTurnModeNames{"off", "auto", "udp", "tcp", "relay"};
+  static std::optional<TURN_MODE> ParseTurnMode(const std::string& name) {
+    for (std::size_t i = 0; i < kTurnModeNames.size(); ++i) {
+      if (name == kTurnModeNames[i]) return static_cast<TURN_MODE>(i);
+    }
+    return std::nullopt;
+  }
 
  public:
   enum class LoadMode { RepairFile, ReadOnly };
@@ -141,6 +150,8 @@ class ConfigCenter {
 #endif
   int SetMuteLocalAudio(bool enabled);
   bool IsMuteLocalAudio() const { return mute_local_audio_.load(); }
+  int SetAutoSwitchMicrophoneInput(bool enabled);
+  bool AutoSwitchMicrophoneInput() const { return auto_switch_microphone_input_.load(); }
 #ifdef _WIN32
   int SetCaptureAllAudioOutputs(bool enabled);
   bool IsCaptureAllAudioOutputsEnabled() const { return capture_all_audio_outputs_.load(); }
@@ -154,6 +165,8 @@ class ConfigCenter {
   int SetClipboardSyncEnabled(bool enabled);
   int SetDeviceClipboardSyncEnabled(const std::string& device, bool enabled);
   int SetWheelInverted(const std::string& device, bool inverted);
+  std::optional<std::string> KeyboardMapping(const std::string& scope) const;
+  int SetKeyboardMapping(const std::string& scope, std::optional<std::string> profile);
   int SetSwapMacosCtrlCmd(bool enabled);
 #ifdef _WIN32
   int SetGlobalKeyboardHook(bool enabled);
@@ -291,6 +304,7 @@ class ConfigCenter {
   std::atomic<bool> macos_immersive_fullscreen_{true};
 #endif
   std::atomic<bool> mute_local_audio_{false};
+  std::atomic<bool> auto_switch_microphone_input_{true};
 #ifdef _WIN32
   std::atomic<bool> capture_all_audio_outputs_{false};
 #endif

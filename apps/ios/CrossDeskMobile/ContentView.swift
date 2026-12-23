@@ -108,8 +108,11 @@ struct ContentView: View {
         .onValueChange(of: scenePhase) { phase in
             if phase == .active {
                 session.applicationDidBecomeActive()
-            } else if phase == .background {
-                session.applicationDidEnterBackground()
+            } else {
+                AppOrientation.suspend()
+                if phase == .background {
+                    session.applicationDidEnterBackground()
+                }
             }
         }
     }
@@ -228,6 +231,8 @@ private struct ConnectionHomeView: View {
     @State private var promptRememberPassword = false
     @State private var groupFilter: String?
     @State private var groupDevice: RecentConnection?
+    @State private var wakeDevice: RecentConnection?
+    @State private var connectAfterWake: String?
     @State private var passwordEdit: RecentPasswordEdit?
     @State private var groupToDelete: (name: String, history: ConnectionHistory)?
 
@@ -378,6 +383,16 @@ private struct ConnectionHomeView: View {
             session.requestedPasswordPrompt = nil
             connectOrPromptForPassword(for: prompt.target, viewOnly: session.viewOnly, replacement: prompt.expectedKey)
         }
+        .sheet(item: $wakeDevice, onDismiss: {
+            guard let id = connectAfterWake else { return }
+            connectAfterWake = nil
+            guard session.hasNetworkConsent, UIApplication.shared.applicationState == .active else { return }
+            connectOrPromptForPassword(for: id, viewOnly: session.connectViewOnly)
+        }) { device in
+            WakeEditor(session: session, device: device, scope: session.history) {
+                connectAfterWake = device.id
+            }
+        }
         .sheet(item: $groupDevice) { device in
             RecentGroupEditor(device: device, groups: recentGroups) { groups in
                 session.editRecentConnection(device.id, groups: groups)
@@ -397,6 +412,8 @@ private struct ConnectionHomeView: View {
             promptRememberPassword = false
             groupFilter = nil
             groupDevice = nil
+            wakeDevice = nil
+            connectAfterWake = nil
             passwordEdit = nil
             groupToDelete = nil
         }
@@ -669,6 +686,10 @@ private struct ConnectionHomeView: View {
                                 online: session.isRecentConnectionOnline(connection),
                                 connect: { connectOrPromptForPassword(for: connection.remoteID, viewOnly: session.connectViewOnly) },
                                 watch: { connectOrPromptForPassword(for: connection.remoteID, viewOnly: true) },
+                                wake: {
+                                    if session.hasNetworkConsent { wakeDevice = connection }
+                                    else { session.showPrivacyNotice() }
+                                },
                                 rename: { session.editRecentConnection(connection.id, alias: $0) },
                                 editGroups: { groupDevice = connection },
                                 editPassword: { passwordEdit = RecentPasswordEdit(device: connection, history: session.history, lock: $0) },
@@ -808,12 +829,123 @@ private struct ConnectionModeToggleStyle: ToggleStyle {
     }
 }
 
+private struct WakeEditor: View {
+    @Environment(\.dismiss) private var dismiss
+    @Environment(\.scenePhase) private var scenePhase
+    @ObservedObject var session: RemoteSessionModel
+    let device: RecentConnection
+    let scope: ConnectionHistory
+    let connect: () -> Void
+    @State private var mac = ""
+    @State private var ip = ""
+    @State private var proxy = ""
+    @State private var automatic = false
+    @State private var status = ""
+    @State private var action = ""
+
+    private struct Response: Decodable {
+        let token: Int
+        let status: String
+        let busy: Bool
+        let ready: Bool
+        let saved: Bool
+        let mac: String?
+        let ip: String?
+        let proxy: String?
+    }
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                Section {
+                    TextField("MAC", text: $mac).textInputAutocapitalization(.characters)
+                    TextField("IPv4", text: $ip).keyboardType(.numbersAndPunctuation)
+                } header: {
+                    Text(verbatim: device.displayName + " · " + device.id)
+                } footer: {
+                    if proxy.isEmpty { Text("在 iOS 上发送唤醒包需要允许访问本地网络，且应用签名须具备组播权限。") }
+                }
+                if !device.id.contains(":") {
+                    Section {
+                        TextField("ID", text: $proxy).keyboardType(.numberPad)
+                    } header: { Text("唤醒代理 ID（留空则本地发送）") }
+                }
+                Toggle("上线后自动连接", isOn: $automatic)
+                if !status.isEmpty {
+                    Text(verbatim: NSLocalizedString(status, comment: "")).foregroundStyle(.secondary)
+                }
+                Button("远程开机") { action = "start" }
+            }
+            .disabled(!action.isEmpty)
+            .autocorrectionDisabled()
+            .scrollDismissesKeyboard(.interactively)
+            .navigationTitle("远程开机")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) { Button("取消") { dismiss() } }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("保存") { action = "save" }.disabled(!action.isEmpty)
+                }
+            }
+        }
+        .onAppear {
+            mac = device.wake?.mac ?? ""
+            ip = device.wake?.ip ?? ""
+            proxy = device.wake?.proxy ?? ""
+        }
+        .onValueChange(of: scenePhase) { phase in if phase == .background { dismiss() } }
+        .task(id: action) {
+            guard !action.isEmpty else { return }
+            await run()
+        }
+    }
+
+    @MainActor private func run() async {
+        defer { action = "" }
+        let token = Int.random(in: 1...Int.max)
+        var operation = action
+        while !Task.isCancelled && session.hasNetworkConsent && session.history == scope {
+            let command: [String: Any] = [
+                "token": token, "action": operation, "id": device.id,
+                "mac": mac.trimmingCharacters(in: .whitespacesAndNewlines),
+                "ip": ip.trimmingCharacters(in: .whitespacesAndNewlines),
+                "proxy": proxy.trimmingCharacters(in: .whitespacesAndNewlines),
+                "online": session.isRecentConnectionOnline(device)
+            ]
+            guard let data = try? JSONSerialization.data(withJSONObject: command) else { return }
+            let reply: Data = await withCheckedContinuation { continuation in
+                session.bridge.wake(data) { continuation.resume(returning: $0) }
+            }
+            guard !Task.isCancelled, session.hasNetworkConsent, session.history == scope else { return }
+            guard let result = try? JSONDecoder().decode(Response.self, from: reply), result.token == token else {
+                status = "代理不可用，请检查授权和服务端版本。"
+                return
+            }
+            if result.saved, let address = result.mac, let ipv4 = result.ip {
+                let profile = WakeProfile(mac: address, ip: ipv4, proxy: result.proxy)
+                guard session.saveWake(profile, for: device.id, in: scope) else {
+                    status = "保存失败，请重试"
+                    return
+                }
+                if operation == "save" { dismiss(); return }
+                if result.busy { session.refreshAfterWake(device.id) }
+            }
+            status = result.status
+            if result.ready && automatic && scenePhase == .active { connect(); dismiss(); return }
+            if !result.busy { return }
+            operation = "poll"
+            do { try await Task.sleep(nanoseconds: 1_000_000_000) } catch { return }
+        }
+    }
+}
+
 private struct RecentConnectionCard: View {
     let connection: RecentConnection
     let thumbnail: UIImage?
     let online: Bool
     let connect: () -> Void
     let watch: () -> Void
+    let wake: () -> Void
     let rename: (String) -> Void
     let editGroups: () -> Void
     let editPassword: (Bool) -> Void
@@ -944,6 +1076,7 @@ private struct RecentConnectionCard: View {
 
     @ViewBuilder private var actions: some View {
         Button(action: watch) { Label(NSLocalizedString("仅观看", comment: ""), systemImage: "play.fill") }
+        Button(action: wake) { Label(NSLocalizedString("远程开机", comment: ""), systemImage: "power") }
         Button {
             nameDraft = connection.displayName
             renaming = true
@@ -1345,6 +1478,9 @@ private struct ServerSettingsView: View {
     }
 
     @ViewBuilder private var sessionSettings: some View {
+        Section(NSLocalizedString("键盘", comment: "")) {
+            Toggle(NSLocalizedString("点击输入框自动弹出键盘", comment: ""), isOn: profile.autoKeyboard)
+        }
         Section(NSLocalizedString("鼠标控制", comment: "")) {
             Toggle(NSLocalizedString("游戏模式", comment: ""), isOn: profile.gameMode)
             Toggle(NSLocalizedString("原生触控", comment: ""), isOn: profile.nativeTouch)
@@ -1387,7 +1523,7 @@ private struct ServerSettingsView: View {
         Section(NSLocalizedString("画面偏好", comment: "")) {
             VStack(alignment: .leading) {
                 Text(NSLocalizedString("偏好模式", comment: "")).font(.subheadline)
-                Picker(NSLocalizedString("偏好模式", comment: ""), selection: profile.videoAdaptationPolicy) {
+                Picker(NSLocalizedString("偏好模式", comment: ""), selection: profile.videoPreference) {
                     ForEach(VideoAdaptationPolicy.allCases) { policy in
                         Text(policy.title).tag(policy)
                     }
@@ -1417,7 +1553,7 @@ private struct ServerSettingsView: View {
         .listRowBackground(MobileTheme.surface)
         Section(NSLocalizedString("屏幕方向", comment: "")) {
             settingsToggle(NSLocalizedString("自动旋转屏幕", comment: ""), isOn: profile.autoRotate,
-                           help: NSLocalizedString("手机全屏会话中，开启后遵循系统旋转设置，关闭后锁定当前屏幕方向。", comment: ""))
+                           help: NSLocalizedString("手机全屏会话中，开启后画面随手机旋转，不受系统方向锁定影响。关闭后锁定当前方向。", comment: ""))
         }
         .listRowBackground(MobileTheme.surface)
     }

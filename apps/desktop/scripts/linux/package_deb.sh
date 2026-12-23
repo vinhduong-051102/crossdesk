@@ -20,6 +20,9 @@ APP_NAME="CrossDesk"
 MAINTAINER="Junkun Di <junkun.di@hotmail.com>"
 DESCRIPTION="A simple cross-platform remote desktop client."
 ALSA_RUNTIME_DEP="libasound2 | libasound2t64"
+# Deepin's installer can loop on a required alternative when only FUSE 2 is
+# installed. Only clipboard file pasting needs a FUSE runtime and mount helper.
+FUSE_RUNTIME_RECOMMENDS="fuse3 (>= 3.2) | fuse (>= 2.9)"
 PORTAL_RUNTIME_RECOMMENDS="xdg-desktop-portal, xdg-desktop-portal-gtk | xdg-desktop-portal-kde | xdg-desktop-portal-wlr"
 TRAY_RUNTIME_RECOMMENDS="libayatana-appindicator3-1 | libappindicator3-1"
 # Only the virtual desktop package installs a desktop environment. Both packages
@@ -80,6 +83,12 @@ DESKTOP_DIR="$DEB_DIR/usr/share/applications"
 
 install -d "$DEBIAN_DIR" "$BIN_DIR" "$PRIVATE_DIR" "$DESKTOP_DIR"
 install -m 0755 "$SCRIPT_DIR/autostart_postinst.sh" "$DEBIAN_DIR/postinst"
+install -m 0755 "$SCRIPT_DIR/x11_login_prerm.sh" "$DEBIAN_DIR/prerm"
+install -Dm 0755 "$SCRIPT_DIR/crossdesk-x11-login" "$DEB_DIR/usr/sbin/crossdesk-x11-login"
+install -m 0755 "$SCRIPT_DIR/crossdesk-x11-autostart" "$PRIVATE_DIR/"
+for unit in crossdesk-x11-login@.service crossdesk-x11-profile.socket crossdesk-x11-profile@.service; do
+    install -Dm 0644 "$SCRIPT_DIR/$unit" "$DEB_DIR/usr/lib/systemd/system/$unit"
+done
 install -m 0755 "$BUILD_BINARY" "$PRIVATE_DIR/crossdesk-bin"
 install -m 0755 "$(dirname "$BUILD_BINARY")/crossdesk_updater" "$PRIVATE_DIR/crossdesk_updater"
 
@@ -92,8 +101,7 @@ if readelf -d "$BUILD_BINARY" \
     exit 1
 fi
 
-# Resolve FUSE dynamically so either runtime can satisfy the package dependency.
-# A direct link would force one ABI even when the other is already installed.
+# Resolve FUSE dynamically so CrossDesk can start with either ABI or without FUSE.
 if readelf -d "$BUILD_BINARY" \
     | grep -E 'Shared library: \[libfuse' >/dev/null; then
     echo "CrossDesk must load FUSE 2 or 3 dynamically, not link to one ABI" >&2
@@ -165,7 +173,7 @@ for size in 16 24 32 48 64 96 128 256; do
         "$ICON_BASE_DIR/${size}x${size}/apps/${PKG_NAME}.png"
 done
 
-RECOMMENDS="$PORTAL_RUNTIME_RECOMMENDS, $TRAY_RUNTIME_RECOMMENDS, policykit-1"
+RECOMMENDS="$FUSE_RUNTIME_RECOMMENDS, $PORTAL_RUNTIME_RECOMMENDS, $TRAY_RUNTIME_RECOMMENDS, policykit-1"
 if [[ -n "$EXTRA_RECOMMENDATION" ]]; then
     RECOMMENDS="$RECOMMENDS, $EXTRA_RECOMMENDATION"
 fi
@@ -202,12 +210,15 @@ EOF
 
 # Stage and strip the application once, then package it with two dependency sets.
 # Keep the executable, launcher and configuration paths identical when switching.
-atspi_depends=""
+linked_depends=""
 if grep -Fq 'libatspi.so.0 =>' "$WORK_DIR/crossdesk-bin.ldd"; then
-    atspi_depends=", libatspi2.0-0 | libatspi2.0-0t64"
+    linked_depends+=", libatspi2.0-0 | libatspi2.0-0t64"
+fi
+if grep -Fq 'libwayland-client.so.0 =>' "$WORK_DIR/crossdesk-bin.ldd"; then
+    linked_depends+=", libwayland-client0"
 fi
 for package_name in "$PKG_NAME" "$VIRTUAL_PACKAGE_NAME"; do
-    extra_depends="$atspi_depends"
+    extra_depends="$linked_depends"
     description="$DESCRIPTION"
     other_package="$VIRTUAL_PACKAGE_NAME"
     if [[ "$package_name" == "$VIRTUAL_PACKAGE_NAME" ]]; then
@@ -215,6 +226,7 @@ for package_name in "$PKG_NAME" "$VIRTUAL_PACKAGE_NAME"; do
         description="CrossDesk with Xfce and Xvfb for independent virtual desktops."
         other_package="$PKG_NAME"
     fi
+    # Slint loads libxkbcommon-x11.so.0 dynamically on X11, so ldd misses it.
     cat > "$DEBIAN_DIR/control" <<EOF
 Package: $package_name
 Version: $DEB_VERSION
@@ -223,10 +235,9 @@ Maintainer: $MAINTAINER
 Description: $description
 Depends: libc6 (>= 2.31), libstdc++6 (>= 10), libx11-6, libxext6,
  libxrender1, libxft2, libfribidi0, libxrandr2, libxfixes3, libxcursor1, libxi6, libxcb1, libxcb-randr0,
- libxcb-xtest0, libxcb-xinerama0, libxcb-shape0, libxcb-xkb1,
+ libxcb-xtest0, libxcb-xinerama0, libxcb-shape0, libxcb-xkb1, libxkbcommon0, libxkbcommon-x11-0,
  libxcb-xfixes0, libxv1, libxtst6, $ALSA_RUNTIME_DEP, libsndio7.0,
- libxcb-shm0, libpulse0, libdrm2, libdbus-1-3, libsystemd0 (>= 245), libgl1,
- fuse3 (>= 3.2) | fuse (>= 2.9)$extra_depends
+ libxcb-shm0, libpulse0, libdrm2, libdbus-1-3, libsystemd0 (>= 245), libgl1$extra_depends
 Recommends: $RECOMMENDS
 Conflicts: $other_package
 Replaces: $other_package

@@ -26,13 +26,16 @@
 #include <ws2tcpip.h>
 #include <iphlpapi.h>
 #include <netioapi.h>
+#ifndef CROSSDESK_LAN_CONTROLLER_ONLY
 #include "platform/windows/service/shared_identity.h"
+#endif
 // clang-format on
 #else
 #include <arpa/inet.h>
 #include <ifaddrs.h>
 #include <net/if.h>
 #ifdef __APPLE__
+#include <TargetConditionals.h>
 #include <net/if_dl.h>
 #include <net/if_types.h>
 #endif
@@ -75,7 +78,7 @@ bool IsHex(const std::string& text, size_t size) {
            return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f');
          });
 }
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(CROSSDESK_LAN_CONTROLLER_ONLY)
 std::string Read(const std::filesystem::path& path) {
   if (path.parent_path() == SharedHostIdentity::LanDirectory())
     return SharedHostIdentity::ReadLanFile(path);
@@ -426,7 +429,10 @@ std::vector<Interface> EnumerateInterfaces(InterfaceFilter filter) {
         (multicast_only && !(a->ifa_flags & IFF_MULTICAST)))
       continue;
     bool physical = false;
-#ifdef __APPLE__
+#if defined(__APPLE__) && TARGET_OS_IPHONE
+    // Broadcast only needs the IP and netmask, not the local hardware address.
+    physical = std::string_view(a->ifa_name).rfind("en", 0) == 0;
+#elif defined(__APPLE__)
     for (auto* link = list; link; link = link->ifa_next)
       if (link->ifa_addr && link->ifa_addr->sa_family == AF_LINK &&
           std::string(link->ifa_name) == a->ifa_name) {
@@ -434,6 +440,11 @@ std::vector<Interface> EnumerateInterfaces(InterfaceFilter filter) {
         physical = dl->sdl_type == IFT_ETHER && dl->sdl_alen == 6 &&
                    std::string(a->ifa_name).rfind("en", 0) == 0;
       }
+#elif defined(__ANDROID__) || defined(__OHOS__)
+    // Mobile sandboxes restrict sysfs. Only consider Wi-Fi and Ethernet.
+    const std::string_view name(a->ifa_name);
+    physical = name.rfind("wlan", 0) == 0 || name.rfind("eth", 0) == 0 ||
+               name.rfind("en", 0) == 0;
 #else
     if (physical_only) {
       std::error_code error;
@@ -444,7 +455,7 @@ std::vector<Interface> EnumerateInterfaces(InterfaceFilter filter) {
 #endif
     if (physical_only && !physical) continue;
     unsigned prefix = 0;
-    if (multicast_only && a->ifa_netmask) {
+    if ((physical_only || multicast_only) && a->ifa_netmask) {
       const bool v4 = a->ifa_addr->sa_family == AF_INET;
       const auto* mask =
           v4 ? reinterpret_cast<const unsigned char*>(
@@ -519,7 +530,7 @@ bool Identity::ReadListenAll(const std::filesystem::path& directory) {
 }
 void Identity::Load() {
   DevicePassword::CheckSupport();
-#ifdef _WIN32
+#if defined(_WIN32) && !defined(CROSSDESK_LAN_CONTROLLER_ONLY)
   if (directory_ == SharedHostIdentity::LanDirectory()) {
     // Provisioned explicitly by the elevated GUI. Never generate replacement
     // credentials or change the machine ACL from a background process.
@@ -595,6 +606,7 @@ void Identity::Load() {
   std::unique_ptr<EVP_PKEY, decltype(&EVP_PKEY_free)> key(
       PEM_read_bio_PrivateKey(key_bio.get(), nullptr, nullptr, nullptr),
       EVP_PKEY_free);
+  fingerprint_ = CertificateFingerprint(cert.get());
   Require(key && X509_check_private_key(cert.get(), key.get()) == 1,
           "LAN private key does not match certificate");
   OPENSSL_cleanse(secret.data(), secret.size());

@@ -40,6 +40,12 @@ Open **Settings → This device’s pairing info** to view the fingerprint and c
 
 The controller responds to the shared Ed25519 challenge protocol. Its signing seed is stored in a separate, non-synchronizing, device-only Keychain item, never in caches, logs or the exported pairing information. Restarting, clearing caches and changing signaling servers or login IDs preserve the same key. An unavailable, corrupt or unexpectedly missing identity fails initialization instead of silently generating a replacement. A new installation on another device needs its own pairing.
 
+## Wake on LAN
+
+Open **Recent connections → … → Wake on LAN**. The [Windows wake guide](../../docs/USER_GUIDE_EN.md#wake-on-lan) covers adapter sharing, relay authorization and reconnecting. A paired desktop relay works with the usual iOS signing configuration.
+
+For local UDP broadcast on a physical device, enable the [multicast entitlement](https://developer.apple.com/documentation/technotes/tn3179-understanding-local-network-privacy) for the App ID and use a provisioning profile that includes it. Set **Code Signing Entitlements** to `CrossDeskMobile/WakeOnLAN.entitlements` on the app target, or append `CODE_SIGN_ENTITLEMENTS=CrossDeskMobile/WakeOnLAN.entitlements` to the signed device build command. If using an existing entitlement file, merge the multicast key into it. The default build leaves this restricted entitlement off. Allow Local Network access when prompted.
+
 ## Unlock Windows when connecting
 
 Select **Remember password** for the connection. When the remote Windows desktop is locked, enter the Windows account password and select **Sign in automatically next time**. After Windows accepts it, the app saves the password in a separate device-only Keychain item. Future foreground connections can unlock the same device and account automatically. [PIN, passwordless accounts and removal](../../docs/USER_GUIDE_EN.md#unlock-windows-when-connecting)
@@ -168,7 +174,7 @@ scheme. To build from the command line:
 xcodebuild -project apps/ios/CrossDeskMobile.xcodeproj \
   -scheme CrossDeskMobile -configuration Debug \
   -sdk iphonesimulator -destination 'generic/platform=iOS Simulator' \
-  CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- build
+  ARCHS=arm64 ONLY_ACTIVE_ARCH=YES CODE_SIGNING_ALLOWED=YES CODE_SIGN_IDENTITY=- build
 ```
 
 Keep signing enabled for simulator runs. Xcode uses a local ad-hoc signature
@@ -315,8 +321,12 @@ Resizing to a smaller window restores the windowed layout. When you maximize
 the window again, iPadOS may overlay the status bar on the video. Leaving the
 session restores the system bars.
 
-On iPhone, **Auto-rotate screen** is on by default and follows the system
-rotation setting. Turn it off in the session menu to lock the current
+On iPhone, **Auto-rotate screen** is on by default. The session rotates
+between portrait and either landscape orientation even when Portrait
+Orientation Lock is on. CrossDesk uses the accelerometer locally while the
+session is in the foreground and leaves the system setting unchanged.
+If the accelerometer is unavailable, rotation follows the system setting.
+Turn off auto-rotation in the session menu to lock the current
 orientation, including portrait. You can also lock portrait before connecting
 in Settings → Session settings → Screen orientation. Reconnecting restores
 the saved orientation for the selected device or the global default if
@@ -325,15 +335,17 @@ iPad keeps its system orientation.
 
 ## External keyboard and mouse
 
-With the remote desktop visible, use an attached keyboard directly. Key presses,
-releases and shortcuts go to the remote computer. Open the system keyboard panel
-to use the iPad or iPhone input method for text composition.
+With the remote desktop visible, use an attached keyboard directly. A Mac or
+Windows input method can compose hardware keystrokes even with the system
+keyboard panel open. On-screen typing and dictation still use the iPad or
+iPhone input method. Finish or cancel any local composition first.
 
-When controlling Windows or Linux, turn on **Swap Ctrl and Cmd** in the
-floating menu to send Command as Ctrl and Control as Win or Super. For example,
-Command+C sends Ctrl+C. The switch is off by default and affects only external
-keyboards. CrossDesk saves it in the active device profile or in the global
-preferences if the device has no profile.
+Open **Key mapping** in the floating menu to adjust the three modifiers on
+an external keyboard. When controlling Windows or Linux, choose **Familiar
+shortcuts** to send Command+C as Ctrl+C, or **Physical positions** to match the
+positions of the keys on a PC keyboard. When controlling a Mac, you can map
+Control to Command. CrossDesk uses the original keys by default and remembers
+changes per remote operating system.
 
 The mouse or trackpad targets the point under the iPad pointer in either touch
 mode. It supports left, right and middle button drags and scrolling on both axes. Losing focus releases held inputs.
@@ -373,15 +385,18 @@ Switching between the system and computer keyboards replaces the panel in place
 in both directions. Opening the system keyboard after it has been hidden keeps
 the normal iOS presentation animation.
 
-The computer keyboard has two pages: **字母数字** for letters and numbers,
-and **符号功能** for punctuation, F1–F12 and navigation. Keys fill each row
-with consistent 5-point horizontal and 6-point vertical gaps; there are no
-fixed keycap size limits or extra spacing around individual rows. The second
-page uses two function-key rows in portrait and one in landscape.
-The two bottom rows keep their height and position when changing pages.
-Shift and Backspace also keep the same width at the ends of the penultimate
-row. Its middle keys fill the remaining width. On Windows hosts, tap Win in
-the last row to open Start, or tap Win+ and then a letter to send a chord. Only the upper rows redistribute the remaining height.
+On iPad, the computer keyboard spans the available width. With at least
+820 points of usable width, all keys fit on one page. Esc and F1–F12 share
+the toolbar, leaving five rows for typing and navigation.
+
+On iPhone and in narrower iPad windows, **字母数字** contains letters and
+numbers, and **符号功能** contains punctuation, F1–F12 and navigation.
+The bottom two rows stay in place when switching pages. Shift and Backspace
+keep their widths at the ends of the penultimate row. In compact height,
+the tabs move into the toolbar and the function keys share one row.
+Both layouts use 5-point horizontal and 6-point vertical gaps. On Windows
+hosts, tap Win to open Start, or tap Win+ and then a letter to send a chord.
+
 Computer-key taps, page changes and keyboard controls use a light impact haptic
 at a fixed intensity of 1.0 alongside the existing pressed-key highlight.
 The public feedback API lets the system decide whether haptics are enabled;
@@ -390,15 +405,15 @@ One feedback generator is reused
 while the keyboard is visible and released when it closes. Haptics require
 supported hardware; the simulator can only verify the feedback trigger.
 Modifiers are selected locally and applied to the next key, then cleared. A
-whole chord is queued as one RTC task and releases modifiers in reverse order. The panel reuses the
-last measured native keyboard height, including the 44-point control row, for
-the current window width and orientation. Before landscape has been measured,
-the iPhone fallback uses a 161-point compact keybed plus the actual bottom safe
-area and the 44-point control row, avoiding the oversized first rotation.
-Measured native heights take precedence over fallback sizes. Horizontal layouts
-put the page selectors in the control row to preserve key height. The bottom
-safe area stays clear. Both keyboards stay docked to the bottom of the screen;
-the computer keyboard has no drag handle or repositioning gesture.
+whole chord is queued as one RTC task and releases modifiers in reverse order.
+
+The panel reuses the last measured native keyboard height for the current
+window width and orientation. On iPad it reserves enough height for the
+key rows, gaps, toolbar, page tabs when present and bottom safe area, even
+when the system keyboard is floating or a hardware keyboard is attached.
+On iPhone, before the first landscape measurement, the panel uses a
+161-point keybed plus the bottom safe area and the 44-point toolbar.
+Both keyboards stay docked to the bottom of the screen.
 Closing the keyboard, switching keyboards, disconnecting or entering the
 background discards unfinished composition and pending callbacks. Already sent
 text remains on the remote computer.
@@ -564,9 +579,11 @@ See [LGPLv3 section 4](https://www.gnu.org/licenses/lgpl-3.0.html) and
 
 ## Optional codecs
 
-The unused libaom backends are excluded by default. To include them for development,
-set the `MINIRTC_ENABLE_AOM` environment variable (or Xcode user-defined build setting)
-to `true`. This includes libaom in the merged native archive without changing AV1 backend selection.
+MiniRTC uses dav1d to receive AV1 spatial layers from a compatible native peer.
+The default iOS build includes this decoder and supports temporal filtering
+with SVT-AV1. Set the `MINIRTC_ENABLE_AOM`
+environment variable or Xcode build setting to `true` to include libaom in the
+merged native archive for sending two AV1 spatial layers.
 
 ## Privacy choices
 
@@ -599,27 +616,29 @@ prevent viewport gestures.
 
 When zoomed in, moving the pointer toward a screen edge pans the video in
 relative and absolute modes, including with an external mouse or a held virtual
-mouse button. At 1×, the video stays in place as the pointer moves, including
-at the edges. Two-finger swipes scroll the remote app at any zoom level.
+mouse button. At 1× with the keyboard closed, pointer movement leaves the video
+in place. Two-finger swipes scroll the remote app at any zoom level.
 Drag with three fingers to pan a zoomed picture manually.
 With the keyboard open at 1× in mouse mode, drag up or down with three fingers
 to see the desktop behind the keyboard, including in fixed-picture mode.
 Closing the keyboard centers the fitted picture again.
-In automatic pan mode, the keyboard leaves space for a line of text around
-the last clicked or tapped point. If there has been no tap at 1×, it reveals the
-bottom row. Native touch uses the same automatic adjustment for the system
+In automatic pan mode at 1×, the app lifts the entire desktop above the keyboard
+when it fits. If space is limited or the view is zoomed in, the app keeps the
+last clicked or tapped point visible, leaving room for a line of text. At 1×
+with no previous tap, it prioritizes the bottom row.
+Native touch uses the same automatic adjustment for the system
 keyboard because finger gestures control the remote app. Pinching while the keyboard is open
 keeps the gesture under the fingers, then reveals the input row again at the
 new zoom level. Closing the keyboard removes this temporary lift from the
 zoomed view. A manual pan while zoomed in keeps the chosen position.
-When zoomed in with the keyboard open, move the cursor toward the top of the
-keyboard toolbar to bring the desktop underneath it into view. This also works
-while dragging with a virtual mouse button held.
+With automatic panning enabled and the keyboard open, move the pointer toward
+the keyboard toolbar to reveal the bottom of the desktop. Move it toward the
+top of the screen to reveal the top. This works at 1× and when zoomed in,
+including while dragging with a virtual mouse button held.
 Panning stops with the pointer movement and retains its position after release.
-Each axis pans only to reveal content beyond that screen edge. Once the image
-edge reaches the screen edge, movement stops on that axis. An axis that already
-fits keeps its existing margins. Pinching back to 1× or switching displays
-restores the centered view.
+Panning stops at the desktop edges. When space allows, the app leaves room for
+the pointer above the keyboard toolbar. Pinching back to 1× or switching
+displays restores the centered view.
 
 ## Touch controls and device validation
 
@@ -666,7 +685,7 @@ a data-channel problem:
    P2P/TURN mode, and the actual SRTP encryption state. Scroll the panel in
    either orientation to see all metrics.
 2. **Audio:** play continuous sound on the remote computer, then toggle the
-   speaker button. Audio is Opus-decoded by MiniRTC and played as 48 kHz mono
+   speaker button. Audio is Opus-decoded by MiniRTC and played as 48 kHz stereo
    16-bit PCM through `AVAudioEngine`.
 3. **Clipboard.** Open **Clipboard** in the floating menu and enable **Auto-sync clipboard text both ways** for this session. Copy text in another app, return to CrossDesk, allow pasting if prompted and paste on the remote computer. Copy there while CrossDesk is active to paste in a local app. Sync starts with the next copy and turns off in **View only** or on disconnect. For manual transfer, type text or tap **Paste from this device**, then **Send text**. Focus the destination and tap **Paste to remote**. Tap **Copy to this device** to use received text locally. Each transfer supports up to 128 KiB of UTF-8 text.
 4. **Displays:** open the display menu, switch every listed monitor, and check
@@ -814,7 +833,7 @@ preselect an exemption.
 ## Remote shortcuts
 
 More replaces the keybed with Common, Keys, System and Mine groups, using the
-last measured native keyboard height. Copy/Paste and other semantic presets
+same panel size as the computer keyboard. Copy/Paste and other semantic presets
 follow the remote OS: Ctrl on Windows/Linux and Cmd on macOS. Linux system
 presets require an explicit GNOME or KDE Plasma choice. Windows security
 options use the existing Ctrl+Alt+Del service command. Unknown remote platforms

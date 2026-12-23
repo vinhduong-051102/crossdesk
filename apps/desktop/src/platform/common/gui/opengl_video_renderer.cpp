@@ -13,7 +13,9 @@
 
 #include <GL/gl.h>
 #include <GL/glext.h>
-#if defined(__linux__)
+#if defined(_WIN32)
+#include <GL/wglext.h>
+#elif defined(__linux__)
 #include <GL/glx.h>
 #endif
 
@@ -25,6 +27,7 @@
 #include <cstring>
 #include <limits>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <utility>
 
@@ -82,6 +85,8 @@ struct SharedFrameState {
   std::array<FrameSlot, kFrameSlotCount> slots;
   std::string selected_stream;
   uint64_t next_sequence = 1;
+  uint64_t selection_start_sequence = 1;
+  std::atomic<bool> suspended{false};
 #if defined(_WIN32)
   using Clock = VideoLatencyFrame::Clock;
   Clock::time_point catch_up_deadline{};
@@ -127,6 +132,20 @@ struct SharedFrameState {
     return target;
   }
 
+  void DiscardOlderFrames(uint64_t sequence) {
+    for (auto &slot : slots) {
+      if (slot.valid && slot.use != SlotUse::uploading &&
+          slot.remote_id == selected_stream && slot.sequence < sequence) {
+        if (slot.use == SlotUse::pending) {
+          slot.timing.MarkStage(VideoFrameStage::replaced);
+        }
+        slot.use = SlotUse::available;
+        slot.valid = false;
+        slot.native_frame.Reset();
+      }
+    }
+  }
+
   void Queue(FrameSlot &slot, int width, int height,
              const VideoLatencyFrame &timing) {
     slot.width = width;
@@ -137,6 +156,7 @@ struct SharedFrameState {
     slot.use = SlotUse::pending;
     slot.valid = true;
     timing.MarkStage(VideoFrameStage::accepted);
+    if (suspended.load(std::memory_order_relaxed)) DiscardOlderFrames(slot.sequence);
   }
 
   size_t NextPendingSlot(
@@ -162,6 +182,18 @@ struct SharedFrameState {
       }
       const auto &first = slots[older];
       const auto &last = slots[newest];
+#if CROSSDESK_OPENGL_CUDA_INTEROP
+      // Two displays can have identical dimensions and share the same peer ID.
+      // Never replay the previous decoder's frame as part of a two-frame burst.
+      const auto *previous = first.native_frame.Get();
+      const auto *latest = last.native_frame.Get();
+      if (previous && latest && previous->type == MiniRtcNativeVideoFrameCudaNv12 &&
+          latest->type == MiniRtcNativeVideoFrameCudaNv12 &&
+          previous->payload.cuda_nv12.context != latest->payload.cuda_nv12.context) {
+        catch_up_deadline = {};
+        return newest;
+      }
+#endif
       const auto now = Clock::now();
       // A single pending frame followed by an arrival during the driver
       // wait is normal at matched refresh rates. Counting every such draw
@@ -467,6 +499,10 @@ struct OpenGlVideoRenderer::Impl {
   D3D11OpenGlVideo d3d_video;
   GLuint displayed_d3d_texture = 0;
   std::atomic<bool> d3d_cpu_fallback{false};
+  HWND swap_window = nullptr;
+  PFNWGLGETSWAPINTERVALEXTPROC get_swap_interval = nullptr;
+  PFNWGLSWAPINTERVALEXTPROC set_swap_interval = nullptr;
+  std::optional<int> saved_swap_interval;
 #endif
   GLuint scale_framebuffer = 0;
   std::array<GLuint, 2> scale_textures{};
@@ -482,7 +518,6 @@ struct OpenGlVideoRenderer::Impl {
   int cpu_texture_height = 0;
   bool pixel_unpack_buffer_available = false;
   bool unpack_subimage_available = false;
-  std::string uploaded_stream;
   uint64_t uploaded_sequence = 0;
   VideoLatencyFrame uploaded_timing;
 
@@ -501,13 +536,13 @@ struct OpenGlVideoRenderer::Impl {
     int texture_width = 0;
     int texture_height = 0;
     CudaOpenGlVideoBuffer *resource = nullptr;
+    void *context = nullptr;
     GLsync fence = nullptr;
   };
 
   std::array<CudaUploadSlot, kCudaUploadSlotCount> cuda_upload_slots;
   size_t next_cuda_upload_slot = 0;
   size_t displayed_cuda_upload_slot = kCudaUploadSlotCount;
-  void *cuda_context = nullptr;
   bool cuda_interop_disabled = false;
   std::atomic<bool> cuda_cpu_fallback{false};
   bool cuda_native_logged = false;
@@ -545,7 +580,13 @@ struct OpenGlVideoRenderer::Impl {
       has_gl_resources = has_gl_resources || slot.buffer != 0 || slot.fence;
     }
     if (has_gl_resources) {
+      const auto start = std::chrono::steady_clock::now();
       glFinish();
+      const auto elapsed = std::chrono::steady_clock::now() - start;
+      if (elapsed >= std::chrono::milliseconds(50)) {
+        LOG_WARN("Slow CUDA/OpenGL teardown: glFinish took {} ms",
+                 std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count());
+      }
     }
     for (auto &slot : cuda_upload_slots) {
       if (slot.fence && gl.delete_sync) {
@@ -553,8 +594,6 @@ struct OpenGlVideoRenderer::Impl {
         slot.fence = nullptr;
       }
     }
-
-    cuda_context = nullptr;
 
     for (auto &slot : cuda_upload_slots) {
       DestroyCudaOpenGlVideoBuffer(slot.resource);
@@ -573,19 +612,32 @@ struct OpenGlVideoRenderer::Impl {
     displayed_cuda_upload_slot = kCudaUploadSlotCount;
   }
 
-  bool PrepareCudaContext(const NativeVideoFrameRef &native_frame) {
-    const MiniRtcNativeVideoFrame *frame = native_frame.Get();
-    if (!frame || !frame->payload.cuda_nv12.context || cuda_interop_disabled) {
-      DisableCudaInterop();
-      return false;
-    }
-
-    void *frame_context = frame->payload.cuda_nv12.context;
-    if (cuda_context && cuda_context != frame_context) {
-      ReleaseCudaInterop();
-    }
-    cuda_context = frame_context;
+  // A PBO belongs to the GL context, but its registration belongs to one
+  // decoder. Rebind only a completed slot, leaving in-flight draws alone.
+  bool RetireCudaRegistration(CudaUploadSlot &slot) {
+    const auto result = TryReleaseCudaOpenGlVideoBuffer(slot.resource);
+    if (result == CudaBufferRelease::failed) DisableCudaInterop();
+    if (result != CudaBufferRelease::released) return false;
+    slot.context = nullptr;
     return true;
+  }
+
+  void TrimIdleCudaUploads() {
+    for (auto &slot : cuda_upload_slots) {
+      if (cuda_interop_disabled) break;
+      if (!slot.resource || !IsCudaSlotAvailable(slot) ||
+          !RetireCudaRegistration(slot)) continue;
+      // Only the displayed texture pair is needed to repaint a static desktop.
+      gl.delete_buffers(1, &slot.buffer);
+      slot.buffer = 0;
+      slot.capacity = 0;
+      if (displayed_cuda_upload_slot >= cuda_upload_slots.size() ||
+          &slot != &cuda_upload_slots[displayed_cuda_upload_slot]) {
+        glDeleteTextures(1, &slot.y_texture);
+        glDeleteTextures(1, &slot.uv_texture);
+        slot = {};
+      }
+    }
   }
 
   bool PrepareCudaSlot(CudaUploadSlot &slot, size_t required_size,
@@ -599,8 +651,6 @@ struct OpenGlVideoRenderer::Impl {
     }
 
     if (slot.capacity < required_size) {
-      DestroyCudaOpenGlVideoBuffer(slot.resource);
-      slot.resource = nullptr;
       GLint previous_unpack_buffer = 0;
       glGetIntegerv(GL_PIXEL_UNPACK_BUFFER_BINDING, &previous_unpack_buffer);
       gl.bind_buffer(GL_PIXEL_UNPACK_BUFFER, slot.buffer);
@@ -619,6 +669,7 @@ struct OpenGlVideoRenderer::Impl {
 
     if (!slot.resource) {
       slot.resource = CreateCudaOpenGlVideoBuffer(frame, slot.buffer);
+      if (slot.resource) slot.context = frame->payload.cuda_nv12.context;
     }
     return slot.resource != nullptr;
   }
@@ -654,15 +705,26 @@ struct OpenGlVideoRenderer::Impl {
   CudaUploadResult CopyCudaFrameToUploadBuffer(
       const NativeVideoFrameRef &native_frame, size_t *upload_slot_index) {
     const MiniRtcNativeVideoFrame *frame = native_frame.Get();
-    if (!upload_slot_index || !PrepareCudaContext(native_frame)) {
+    if (!upload_slot_index || !frame || !frame->payload.cuda_nv12.context ||
+        cuda_interop_disabled) {
       return CudaUploadResult::unavailable;
     }
 
+    const size_t packed_size =
+        static_cast<size_t>(frame->width) * frame->height * 3U / 2U;
+    const auto previous_context = displayed_cuda_upload_slot < cuda_upload_slots.size()
+        ? cuda_upload_slots[displayed_cuda_upload_slot].context : nullptr;
+    const bool switching = previous_context && previous_context != frame->payload.cuda_nv12.context;
+    const auto start = switching ? std::chrono::steady_clock::now()
+                                 : std::chrono::steady_clock::time_point{};
     size_t selected_index = kCudaUploadSlotCount;
     for (size_t offset = 0; offset < cuda_upload_slots.size(); ++offset) {
       const size_t index =
           (next_cuda_upload_slot + offset) % cuda_upload_slots.size();
-      if (IsCudaSlotAvailable(cuda_upload_slots[index])) {
+      auto &slot = cuda_upload_slots[index];
+      const bool rebind = slot.resource &&
+          (slot.context != frame->payload.cuda_nv12.context || slot.capacity < packed_size);
+      if (IsCudaSlotAvailable(slot) && (!rebind || RetireCudaRegistration(slot))) {
         selected_index = index;
         break;
       }
@@ -680,8 +742,6 @@ struct OpenGlVideoRenderer::Impl {
     }
 
     CudaUploadSlot &slot = cuda_upload_slots[selected_index];
-    const size_t packed_size =
-        static_cast<size_t>(frame->width) * frame->height * 3U / 2U;
     if (!PrepareCudaSlot(slot, packed_size, frame) ||
         UploadCudaFrameToOpenGlBuffer(slot.resource, frame) != 0) {
       DisableCudaInterop();
@@ -690,6 +750,13 @@ struct OpenGlVideoRenderer::Impl {
 
     *upload_slot_index = selected_index;
     next_cuda_upload_slot = (selected_index + 1) % cuda_upload_slots.size();
+    if (switching) {
+      const auto elapsed = std::chrono::steady_clock::now() - start;
+      if (elapsed >= std::chrono::milliseconds(50)) {
+        LOG_WARN("Slow CUDA/OpenGL context switch: upload took {} ms",
+                 std::chrono::duration_cast<std::chrono::milliseconds>(elapsed).count());
+      }
+    }
     return CudaUploadResult::ready;
   }
 #endif
@@ -829,6 +896,8 @@ struct OpenGlVideoRenderer::Impl {
 #if defined(_WIN32)
     displayed_d3d_texture = 0;
     d3d_cpu_fallback = false;
+    swap_window = nullptr;
+    saved_swap_interval.reset();
 #endif
     scale_framebuffer = 0;
     scale_textures = {};
@@ -840,7 +909,6 @@ struct OpenGlVideoRenderer::Impl {
     texture_height = 0;
     cpu_texture_width = 0;
     cpu_texture_height = 0;
-    uploaded_stream.clear();
     uploaded_sequence = 0;
 #if CROSSDESK_OPENGL_CUDA_INTEROP
     displayed_cuda_upload_slot = kCudaUploadSlotCount;
@@ -859,6 +927,13 @@ bool OpenGlVideoRenderer::Setup() {
   }
   impl_->ready.store(false, std::memory_order_release);
   impl_->ResetGlHandles();
+#if defined(_WIN32)
+  if (const HDC dc = wglGetCurrentDC();
+      dc && LoadOpenGlFunction(&impl_->get_swap_interval, "wglGetSwapIntervalEXT") &&
+      LoadOpenGlFunction(&impl_->set_swap_interval, "wglSwapIntervalEXT")) {
+    impl_->swap_window = WindowFromDC(dc);
+  }
+#endif
   if (!impl_->gl.Load()) {
     LOG_WARN("OpenGL NV12 underlay unavailable: required functions missing");
     return false;
@@ -1199,9 +1274,28 @@ void main() {
   return true;
 }
 
+#if defined(_WIN32)
+void OpenGlVideoRenderer::SetWindowMoving(bool moving) {
+  // WGL swap intervals belong to the drawable. A different stream may have
+  // rendered since the move message, so only change our own current window.
+  auto &saved = impl_->saved_swap_interval;
+  if (!impl_->swap_window || moving == saved.has_value()) return;
+  const HDC dc = wglGetCurrentDC();
+  if (!dc || WindowFromDC(dc) != impl_->swap_window) return;
+
+  if (moving) {
+    const int interval = impl_->get_swap_interval();
+    if (interval == 0 || impl_->set_swap_interval(0)) saved = interval;
+  } else if (*saved == 0 || impl_->set_swap_interval(*saved)) {
+    saved.reset();
+  }
+}
+#endif
+
 void OpenGlVideoRenderer::Teardown() {
   impl_->ready.store(false, std::memory_order_release);
 #if defined(_WIN32)
+  SetWindowMoving(false);
   impl_->d3d_video.Reset();
 #endif
   if (impl_->scale_framebuffer != 0) {
@@ -1245,6 +1339,25 @@ bool OpenGlVideoRenderer::IsReady() const {
 
 bool OpenGlVideoRenderer::IsActive() const { return IsReady(); }
 
+void OpenGlVideoRenderer::SetSuspended(bool suspended) {
+  auto &frames = *impl_->frames;
+  std::lock_guard lock(frames.mutex);
+  frames.suspended = suspended;
+  if (suspended) {
+    frames.DiscardOlderFrames(frames.next_sequence - 1);
+#if defined(_WIN32)
+    frames.catch_up_deadline = {};
+    frames.next_in_burst = 0;
+#endif
+  }
+}
+
+void OpenGlVideoRenderer::TrimIdleUploads() {
+#if CROSSDESK_OPENGL_CUDA_INTEROP
+  if (IsReady()) impl_->TrimIdleCudaUploads();
+#endif
+}
+
 bool OpenGlVideoRenderer::HasPendingFrame(std::string_view remote_id) const {
   std::lock_guard lock(impl_->frames->mutex);
   for (const auto &slot : impl_->frames->slots) {
@@ -1262,6 +1375,9 @@ bool OpenGlVideoRenderer::SetSelectedStream(std::string remote_id) {
     return false;
   }
   impl_->frames->selected_stream = std::move(remote_id);
+  // The presenter can reselect the same ID after disconnect. Reject any
+  // texture uploaded before this selection, including uploads still in flight.
+  impl_->frames->selection_start_sequence = impl_->frames->next_sequence;
 #if defined(_WIN32)
   impl_->frames->catch_up_deadline = {};
 #endif
@@ -1279,12 +1395,12 @@ bool OpenGlVideoRenderer::SetSelectedStream(std::string remote_id) {
 void OpenGlVideoRenderer::DiscardStream(std::string_view remote_id) {
   std::lock_guard lock(impl_->frames->mutex);
   for (auto &slot : impl_->frames->slots) {
-    if (slot.remote_id == remote_id && slot.use != SlotUse::uploading) {
-      slot.valid = false;
-      slot.use = SlotUse::available;
-      slot.remote_id.clear();
-      slot.native_frame.Reset();
-    }
+    if (slot.remote_id != remote_id) continue;
+    slot.valid = false;
+    // An upload retains its own native frame but still borrows slot.bytes.
+    if (slot.use != SlotUse::uploading) slot.use = SlotUse::available;
+    slot.remote_id.clear();
+    slot.native_frame.Reset();
   }
   if (impl_->frames->selected_stream == remote_id) {
     impl_->frames->selected_stream.clear();
@@ -1405,7 +1521,17 @@ OpenGlVideoRenderer::RenderLatest(std::string_view remote_id,
   if (!IsReady()) {
     return {RenderResult::failed};
   }
-  if (target_width <= 0 || target_height <= 0) {
+  // Windows can report a tiny nonzero client area before the minimized
+  // flag changes. Do not consume the pending frame or switch CUDA contexts.
+#if defined(_WIN32)
+  constexpr int minimum_extent = 16;
+#else
+  constexpr int minimum_extent = 1;
+#endif
+  if (impl_->frames->suspended.load(std::memory_order_relaxed) ||
+      target_width < minimum_extent || target_height < minimum_extent ||
+      target_height - std::max(0, top_inset_pixels) < minimum_extent) {
+    TrimIdleUploads();
     return {RenderResult::idle};
   }
 
@@ -1444,17 +1570,7 @@ OpenGlVideoRenderer::RenderLatest(std::string_view remote_id,
       }
       // Snapshots only need the newest frame. Release older decoded surfaces
       // as soon as their replacement is selected so the decoder can reuse them.
-      for (auto &slot : impl_->frames->slots) {
-        if (slot.valid && slot.use != SlotUse::uploading &&
-            slot.remote_id == remote_id && slot.sequence < sequence) {
-          if (slot.use == SlotUse::pending) {
-            slot.timing.MarkStage(VideoFrameStage::replaced);
-          }
-          slot.use = SlotUse::available;
-          slot.valid = false;
-          slot.native_frame.Reset();
-        }
-      }
+      impl_->frames->DiscardOlderFrames(sequence);
     }
   }
 
@@ -1707,20 +1823,23 @@ OpenGlVideoRenderer::RenderLatest(std::string_view remote_id,
     if (updated) {
       impl_->texture_width = source_width;
       impl_->texture_height = source_height;
-      impl_->uploaded_stream.assign(remote_id);
       impl_->uploaded_sequence = sequence;
       impl_->uploaded_timing = timing;
     }
   }
 
+  bool current_texture;
   {
-    std::lock_guard lock(impl_->frames->mutex);
+    auto &frames = *impl_->frames;
+    std::lock_guard lock(frames.mutex);
+    current_texture = frames.selected_stream == remote_id &&
+                      impl_->uploaded_sequence >= frames.selection_start_sequence;
     if (slot_index != kFrameSlotCount) {
-      auto &slot = impl_->frames->slots[slot_index];
+      auto &slot = frames.slots[slot_index];
       if (slot.sequence == sequence && slot.use == SlotUse::uploading) {
         bool newer_pending = false;
         if (upload_deferred) {
-          for (const auto &other : impl_->frames->slots) {
+          for (const auto &other : frames.slots) {
             if (other.valid && other.use == SlotUse::pending &&
                 other.remote_id == remote_id && other.sequence > sequence) {
               newer_pending = true;
@@ -1728,7 +1847,7 @@ OpenGlVideoRenderer::RenderLatest(std::string_view remote_id,
             }
           }
         }
-        if (upload_deferred && !newer_pending) {
+        if (slot.valid && upload_deferred && !newer_pending) {
           // Keep the unuploaded frame pending so NeedsRedraw retries once a
           // CUDA/OpenGL upload slot becomes available.
           slot.use = SlotUse::pending;
@@ -1745,7 +1864,7 @@ OpenGlVideoRenderer::RenderLatest(std::string_view remote_id,
   const int content_y = std::clamp(top_inset_pixels, 0, target_height);
   const int content_height = target_height - content_y;
   const bool has_video =
-      upload_succeeded && impl_->uploaded_stream == remote_id &&
+      upload_succeeded && current_texture &&
       impl_->texture_width > 0 && impl_->texture_height > 0 &&
       content_height > 0;
   int video_x = 0;
@@ -1809,8 +1928,7 @@ OpenGlVideoRenderer::RenderLatest(std::string_view remote_id,
       (source_width > video_width || source_height > video_height) &&
       impl_->ScaleVideo(displayed_y_texture, displayed_uv_texture, source_width,
                         source_height, video_width, video_height);
-  // DWM composites its caption buttons through the transparent top rows.
-  // Keep both the video matte and the error clear inside the content area.
+  // Leave the top inset to Slint, including when clearing a failed video draw.
   if (transparent_top_inset && content_y > 0) {
     glEnable(GL_SCISSOR_TEST);
     glScissor(0, 0, target_width, content_height);
@@ -1840,7 +1958,7 @@ OpenGlVideoRenderer::RenderLatest(std::string_view remote_id,
     cuda_slot.fence =
         impl_->gl.fence_sync(GL_SYNC_GPU_COMMANDS_COMPLETE, 0);
     if (!cuda_slot.fence) {
-      glFinish();
+      // No more reuse or trimming until teardown can drain this context.
       impl_->DisableCudaInterop();
     }
   }

@@ -19,6 +19,8 @@
 #elif !defined(__OHOS__)
 #if defined(_WIN32)
 #include <windows.h>
+
+#include "platform/windows/gui/stream_titlebar.h"
 #endif
 #include <GL/gl.h>
 
@@ -157,6 +159,26 @@ struct SlintVideoPresenter<Window>::Impl : std::enable_shared_from_this<Impl> {
               opengl_renderer->SetSelectedStream(remote_id);
               MarkDirty();
             }
+            return;
+          }
+
+#if defined(_WIN32)
+          if (state == slint::RenderingState::BeforeRendering && opengl_renderer) {
+            // Leave the move completion for the work-area check on the UI tick.
+            const auto move = stream ? PollWindowsStreamMove(*stream, /*consume_finished=*/false)
+                                     : WindowsStreamMove::Idle;
+            opengl_renderer->SetWindowMoving(move == WindowsStreamMove::Active);
+          }
+#endif
+
+          // Slint can still repaint during minimize, independent of the
+          // video scheduler. Keep both native and fallback uploads pending.
+          if (state == slint::RenderingState::BeforeRendering &&
+              (!stream || !(*stream)->window().is_visible() ||
+               (*stream)->window().is_minimized())) {
+            if (opengl_renderer) opengl_renderer->TrimIdleUploads();
+            gl_requested_sequence = 0;
+            gl_redraw_pending = true;
             return;
           }
 
@@ -366,14 +388,36 @@ bool SlintVideoPresenter<Window>::NeedsRedraw() const {
 }
 
 template <typename Window>
-void SlintVideoPresenter<Window>::Invalidate() {
+void SlintVideoPresenter<Window>::OnVisibilityChanged([[maybe_unused]] bool visible) {
 #if !defined(__APPLE__) && !defined(__OHOS__)
-  const auto* opengl_renderer =
-      dynamic_cast<const OpenGlVideoRenderer*>(impl_->renderer.get());
+  auto* opengl_renderer = dynamic_cast<OpenGlVideoRenderer*>(impl_->renderer.get());
   std::lock_guard lock(impl_->gl_mutex);
+  if (opengl_renderer) opengl_renderer->SetSuspended(!visible);
   impl_->gl_requested_sequence = 0;
-  impl_->gl_redraw_pending = opengl_renderer && opengl_renderer->IsReady();
+  impl_->gl_redraw_pending = visible && opengl_renderer && opengl_renderer->IsReady();
 #endif
+}
+
+template <typename Window>
+void SlintVideoPresenter<Window>::ClearFrame() {
+  impl_->renderer->DiscardStream(impl_->remote_id);
+  impl_->renderer->SetSelectedStream(impl_->remote_id);
+  impl_->seeded_frame_sequence = 0;
+#if !defined(__APPLE__) && !defined(__OHOS__)
+  {
+    std::lock_guard lock(impl_->gl_mutex);
+    impl_->gl_last_outcome = {};
+    impl_->gl_pending_sequence = 0;
+    impl_->gl_image_size = {};
+    impl_->gl_presented_since_sync = 0;
+    impl_->gl_redraw_pending = false;
+  }
+#endif
+  impl_->displayed_frame_sequence = 0;
+  if (impl_->stream) {
+    (*impl_->stream)->set_has_frame(false);
+    (*impl_->stream)->set_frame(slint::Image{});
+  }
 }
 
 template <typename Window>

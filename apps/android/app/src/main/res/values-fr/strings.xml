@@ -9,6 +9,7 @@
     <string name="text_6d6d42a095b85441" formatted="false">"Remappage des touches physiques"</string>
     <string name="text_176b1211c8266faa" formatted="false">"Ctrl droit comme touche Win distante"</string>
     <string name="text_24e36f654faffb9c" formatted="false">"Alt+Verr Maj comme Alt+Tab distant"</string>
+    <string name="text_50d535f74dfbb0a6" formatted="false">"Bouton Retour de la souris comme clic droit distant"</string>
     <string name="text_b0fe210aea1da5ec" formatted="false">"Seules les touches physiques reçues pendant le contrôle à distance au premier plan sont remappées. Les touches réservées au système ne sont pas interceptées. Le verrouillage des majuscules peut toujours basculer sur cet appareil."</string>
     <string name="text_58b6df1059088699" formatted="false">" · Terminé"</string>
     <string name="text_53af552fb3af7f6e" formatted="false">" Échec du transfert"</string>
@@ -247,6 +248,7 @@
     <string name="text_b6cd8dc78a0aa7dd" formatted="false">"Suivre le pointeur"</string>
     <string name="text_98bb56f75aa477fa" formatted="false">"Les boutons de la souris virtuelle suivent le pointeur"</string>
     <string name="text_2e567e3045bf92aa" formatted="false">"Inverser le défilement"</string>
+    <string name="text_7d1a4301da31092e" formatted="false">"Inverser Ctrl et Cmd"</string>
     <string name="text_537f1d58c460e682" formatted="false">"Déplacer la souris virtuelle"</string>
     <string name="text_62c199f37bf95869" formatted="false">"L\'écran de confidentialité à distance a été déverrouillé à l\'aide du raccourci local. Verrouillez-le à nouveau pour restaurer la confidentialité et désactiver le déverrouillage des raccourcis locaux."</string>
     <string name="text_a569ce729c1d6e19" formatted="false">"La version contrôlée est trop basse, veuillez mettre à niveau vers la dernière version."</string>
@@ -329,7 +331,7 @@
     <string name="text_3beca60bd0c654f7" formatted="false">"Les aperçus peuvent contenir des informations personnelles ou professionnelles provenant de l\'ordinateur distant. Après l\'avoir allumé, chaque connexion enregistrera automatiquement une image sur la machine et l\'affichera dans les connexions récentes. Vous pouvez fermer et effacer à tout moment."</string>
     <string name="text_b1c27820fec23edb" formatted="false">"Élevée"</string>
     <string name="text_844b8cc8dff7c1d8" formatted="false">"Par défaut"</string>
-    <string name="text_ac466cb1978626c8" formatted="false">"En plein écran sur téléphone, activez cette option pour suivre les paramètres de rotation du système ou désactivez-la pour verrouiller l’orientation actuelle de l’écran."</string>
+    <string name="text_e81c126513d33985" formatted="false">"En plein écran sur téléphone, l’écran pivote avec le téléphone même si la rotation est verrouillée dans le système. Désactivez cette option pour verrouiller l’orientation actuelle."</string>
     <string name="text_1184a97edd8e1646" formatted="false">"Bouton droit de la souris, appuyez et faites glisser, relâchez pour terminer le glisser"</string>
     <string name="text_926eaa3af0b5e48e" formatted="false">"Bouton gauche de la souris, appuyez et faites glisser, relâchez pour terminer le glisser"</string>
     <string name="text_269f39a07b4a4e01" formatted="false">"Contrôle de la souris"</string>
@@ -468,6 +470,7 @@
     <string name="text_ad676972388dd903" formatted="false">"Touchez pour sélectionner, pincez pour redimensionner, retouchez pour modifier"</string>
     <string name="text_ca7c055606bf477e" formatted="false">"Redimensionner"</string>
     <string name="text_755651185711f539" formatted="false">"Tactile natif"</string>
+    <string name="text_17995f1b5a0ccc59" formatted="false">"Afficher le clavier en touchant un champ"</string>
     <string name="text_4e1449e7d5e50593" formatted="false">"Afficher"</string>
     <string name="text_145219e726b87790" formatted="false">"Masquer"</string>
     <string name="text_f803a49c79d910de" formatted="false">"Mode de contrôle"</string>
@@ -537,4 +540,29 @@
     <string name="text_589de1433cbfdab4" formatted="false">"Historique des transferts"</string>
     <string name="text_990f283d1b1d7b57" formatted="false">"Aucun transfert pour le moment"</string>
     <string name="text_95d30bca39245514" formatted="false">"Sélection : {0}"</string>
+    <string name="text_97e6c6efe610a2a8" formatted="false">"Mappage des touches"</string>
+    <string name="text_e4c24e53534cd7ed" formatted="false">"Touche locale"</string>
+    <string name="text_b30ccd369e3fbd40" formatted="false">"Touche distante"</string>
+    <string name="text_cec21e5d37685cee" formatted="false">"Touches d’origine"</string>
+    <string name="text_ba2e93e73037c71e" formatted="false">"Réinitialiser"</string>
+    <string name="text_f35bed5b917f8286" formatted="false">"Certains raccourcis peuvent ne fonctionner que sur cet appareil."</string>
+    <string name="text_08730d895d4df14a" formatted="false">"Cet appareil uniquement"</string>
+    <string name="text_52abc59bf420f8ec" formatted="false">"Disposition des touches"</string>
+    <string name="text_ef145fe3ff2aa710" formatted="false">"Raccourcis habituels"</string>
+    <string name="text_4c27174b03b8e495" formatted="false">"Position physique"</string>
+    <string name="text_fe31585819ad9445" formatted="false">"Télécharger et installer la mise à jour"</string>
+    <string name="text_b2857363096ffd5e" formatted="false">"Téléchargement de la mise à jour…"</string>
+    <string name="text_10d4fb43153e08ea" formatted="false">"Préparation de l’installation…"</string>
+    <string name="text_c25686ae83767293" formatted="false">"Le paquet de mise à jour n’a pas pu être vérifié. Téléchargez-le depuis le site officiel pour l’installer manuellement."</string>
+    <string name="text_64cd6fc7a7333370" formatted="false">"Autorisez CrossDesk à installer des applications inconnues, puis revenez et réessayez."</string>
+    <string name="text_d1e5056462f19dab" formatted="false">"La mise à jour n\'a pas été effectuée. Réessayez ou installez manuellement."</string>
+    <string name="text_5e57c58892b37c70" formatted="false">"Réveil réseau"</string>
+    <string name="text_7d878a6fc612d77a" formatted="false">"ID du relais (vide pour un envoi local)"</string>
+    <string name="text_d863116fea3ab42e" formatted="false">"Se connecter une fois en ligne"</string>
+    <string name="text_17838e237721df39" formatted="false">"Envoi de la demande…"</string>
+    <string name="text_9bc3c1143dd852ec" formatted="false">"Paquet envoyé. En attente de l’appareil…"</string>
+    <string name="text_77a4d15fc89ecd6b" formatted="false">"Échec de l’envoi. Vérifiez la carte et le sous-réseau."</string>
+    <string name="text_be900ccc5305eefc" formatted="false">"Relais indisponible. Vérifiez les droits et la version du serveur."</string>
+    <string name="text_3b998d095d2dcfc7" formatted="false">"Délai dépassé. Vérifiez l’alimentation et WoL."</string>
+    <string name="text_583d7fd572a7b5b3" formatted="false">"Vérifiez MAC, IPv4 et les ID."</string>
 </resources>

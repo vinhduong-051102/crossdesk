@@ -30,6 +30,7 @@ struct Session {
     Connecting,
     AwaitAuth,
     Authenticating,
+    PowerReady,
     Preparing,
     AwaitAuthResult,
     AwaitOffer,
@@ -41,6 +42,7 @@ struct Session {
   } phase = Connecting;
   Transport::ChannelPtr channel;
   Target target;
+  nlohmann::json power_request;
   std::string key, session_id, local_id, remote_id, auth_request;
   std::string password, error, observed_host_key, invite_id;
   bool incoming = false;
@@ -83,6 +85,9 @@ class SessionManager {
     // Called on the manager after a new access password has been saved
     // (reset, manual change or first generation). Must not block.
     std::function<void(const std::string&)> password_committed;
+    // No RTC hooks are invoked for a power channel.
+    std::function<void(const SessionPtr&, nlohmann::json)> power;
+    std::function<void(const SessionPtr&)> power_closed;
   };
   SessionManager(std::filesystem::path directory, Hooks hooks);
   // Outgoing-only. The caller owns the registered peer and closes it after
@@ -117,6 +122,9 @@ class SessionManager {
   SessionPtr Connect(const std::string& address, unsigned port,
                      std::string password, const std::string& expected_key = {},
                      bool saved_password = false);
+  SessionPtr ConnectPower(const std::string& address, unsigned port,
+                          const std::string& pin, nlohmann::json request);
+  bool SendPower(const SessionPtr& session, const nlohmann::json& message);
   void Close(const SessionPtr& session, const std::string& error = {});
   void Tick();
   void Stop();
