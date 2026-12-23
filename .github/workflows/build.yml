@@ -144,10 +144,6 @@ jobs:
 
     container:
       image: ${{ matrix.image }}
-      # Authenticate the pull before the job starts on shared runners.
-      credentials:
-        username: ${{ secrets.DOCKERHUB_USERNAME }}
-        password: ${{ secrets.DOCKERHUB_TOKEN }}
       options: --user root
 
     steps:
