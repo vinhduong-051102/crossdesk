@@ -60,11 +60,13 @@ int ScreenCapturerWayland::Init(const int fps, cb_desktop_data cb) {
 
   if (!CheckPortalAvailability()) {
     LOG_ERROR("xdg-desktop-portal screencast service is unavailable");
+    capture_status_ = HostCaptureStatus::PortalUnavailable;
     return -1;
   }
 
   if (!EnsurePipeWireRuntimeAvailable()) {
     LOG_ERROR("Wayland screen capturer requires PipeWire 0.3 runtime");
+    capture_status_ = HostCaptureStatus::PipeWireUnavailable;
     return -1;
   }
 
@@ -104,6 +106,7 @@ int ScreenCapturerWayland::Start(bool show_cursor) {
 
   if (thread_.joinable()) thread_.join();
   worker_exited_ = false;
+  capture_status_ = HostCaptureStatus::Normal;
   show_cursor_ = show_cursor;
   cursor_metadata_enabled_ = false;
   cursor_metadata_seen_ = false;
@@ -129,6 +132,7 @@ int ScreenCapturerWayland::Stop() {
   if (thread_.joinable()) {
     thread_.join();
   }
+  capture_status_ = HostCaptureStatus::Normal;
   pipewire_node_id_ = 0;
   cursor_metadata_enabled_ = false;
   cursor_metadata_seen_ = false;
@@ -173,11 +177,12 @@ std::vector<DisplayInfo> ScreenCapturerWayland::GetDisplayInfoList() {
 void ScreenCapturerWayland::Run() {
   // Portal setup can prompt the user. Only request it once per start.
   std::optional<WaylandPortalClosedWatch> closed;
-  if (ConnectSessionBus() && CreatePortalSession()) {
+  if (ConnectSessionBus() && CreatePortalSession())
     closed.emplace(dbus_connection_, session_handle_);
-    if (SelectPortalDevices() && SelectPortalSource() && StartPortalSession()) {
-      RunPipeWire(*closed);
-    }
+  if (closed && SelectPortalDevices() && SelectPortalSource()) {
+    if (StartPortalSession()) RunPipeWire(*closed);
+  } else {
+    capture_status_ = HostCaptureStatus::PortalUnavailable;
   }
   // A controller arriving during teardown belongs to the next portal session.
   if (running_.exchange(false) && on_share_ended_) on_share_ended_();
@@ -200,7 +205,11 @@ void ScreenCapturerWayland::RunPipeWire(WaylandPortalClosedWatch& closed) {
 
   for (size_t i = 0; i < std::size(kRecoveryConfigs); ++i) {
     const auto& config = kRecoveryConfigs[i];
-    if (!running_ || closed.Poll() || !OpenPipeWireRemote()) break;
+    if (!running_ || closed.Poll()) {
+      capture_status_ = HostCaptureStatus::Normal;
+      return;
+    }
+    if (!OpenPipeWireRemote()) break;
     pipewire_failed_ = false;
     if (SetupPipeWireStream(config.relaxed_connect, config.mode)) {
       while (running_ && !pipewire_failed_ && !closed.Poll()) {
@@ -218,13 +227,19 @@ void ScreenCapturerWayland::RunPipeWire(WaylandPortalClosedWatch& closed) {
         std::this_thread::sleep_for(kPortalPollInterval);
       }
     }
-    if (!running_ || closed.Poll()) break;
+    if (!running_ || closed.Poll()) {
+      // The user ended sharing. That is not a capture failure.
+      capture_status_ = HostCaptureStatus::Normal;
+      return;
+    }
     LOG_WARN("Wayland PipeWire connection attempt failed (mode={}, relaxed={})",
              static_cast<int>(config.mode), config.relaxed_connect);
     // Only intermediate attempts clean up here. Run reports a terminal
     // failure before waiting for the PipeWire loop to drain.
     if (i + 1 < std::size(kRecoveryConfigs)) CleanupPipeWire();
   }
+  LOG_ERROR("Wayland capture stopped: PipeWire delivered no usable frames");
+  capture_status_ = HostCaptureStatus::CaptureFailed;
 }
 
 }  // namespace crossdesk

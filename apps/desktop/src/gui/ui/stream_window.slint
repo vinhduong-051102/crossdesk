@@ -1958,6 +1958,10 @@ export component StreamWindow inherits Window {
 
             Text {
                 visible: !root.show-frame && self.text != "";
+                x: (parent.width - self.width) / 2;
+                width: max(0px, min(parent.width - 48px, 640px));
+                height: parent.height;
+                wrap: word-wrap;
                 text: root.status-text != "" ? root.status-text : root.receiving-text;
                 color: root.status-text != "" ? white : #ffffffea;
                 font-size: root.status-text != "" ? ImGuiFontStyle.prominent : 14px;

@@ -163,6 +163,8 @@ public:
   bool SupportsNativeTouch() const { return native_touch_available_; }
   const char* CaptureMethod() const { return capture_method_.load(); }
   bool WaylandShareEnded() const { return wayland_share_ended_.load(); }
+  // Only a Linux portal host reports anything but Normal.
+  HostCaptureStatus CaptureStatus() const { return capture_status_.load(); }
   bool UsesWaylandPointer() const { return uses_wayland_pointer_; }
   InputOutcome ApplyTouch(const std::string& id, const RemoteAction& action, int display);
   bool ReleaseTouch(const std::string& id);
@@ -242,6 +244,8 @@ private:
   ScreenCapturer *screen_capturer_ = nullptr;
   std::atomic<const char*> capture_method_{""};
   std::atomic<bool> wayland_share_ended_{false};
+  std::atomic<HostCaptureStatus> capture_status_{HostCaptureStatus::Normal};
+  HostCaptureStatus announced_capture_status_ = HostCaptureStatus::Normal;  // Device thread only.
   bool capture_stop_pending_ = false;  // Device thread only.
   ScreenSharingPower screen_sharing_power_;
 #ifdef __APPLE__

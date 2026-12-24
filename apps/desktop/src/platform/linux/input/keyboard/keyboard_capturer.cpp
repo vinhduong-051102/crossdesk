@@ -548,6 +548,9 @@ int PlatformKeyboardCapturer::SendKeyboardCommand(int key_code, bool is_down,
                                           uint32_t scan_code, bool extended) {
   // Unicode packets are handled per peer before physical keyboard injection.
   if (key_code == kVkPacket) return -1;
+  // Without an earlier press there is nothing to release. Do not ask for a
+  // portal session just for that.
+  if (!is_down && !wayland_init_attempted_ && IsWaylandSession()) return 0;
   if (UseWaylandPortal())
     return SendWaylandKeyboardCommand(key_code, is_down, scan_code, extended);
 

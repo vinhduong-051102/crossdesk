@@ -266,6 +266,41 @@ int main() {
                "unspecified platform must be advertised as unknown");
   crossdesk::FreeRemoteAction(advertised);
 
+  // A Wayland host explains a missing picture. Older peers ignore the field.
+  for (const auto& status : std::vector<std::string>{
+           "waiting_consent", "denied", "consent_timeout", "portal_unavailable",
+           "pipewire_unavailable", "capture_failed", "view_only"}) {
+    advertised = crossdesk::MakeHostInformation("Host", {}, false);
+    advertised.i.capture_status = crossdesk::ParseHostCaptureStatus(status);
+    const auto message = advertised.to_json();
+    ok &= Expect(message.find("\"capture_status\":\"" + status + "\"") !=
+                         std::string::npos &&
+                     parsed_host.from_json(message) &&
+                     parsed_host.i.display_num == 0 &&
+                     !parsed_host.i.wayland_share_ended &&
+                     crossdesk::HostCaptureStatusName(parsed_host.i.capture_status) == status,
+                 "host capture status must survive a JSON round trip");
+    crossdesk::FreeRemoteAction(parsed_host);
+    crossdesk::FreeRemoteAction(advertised);
+  }
+  advertised = crossdesk::MakeHostInformation("Host", {}, false);
+  ok &= Expect(advertised.to_json().find("capture_status") == std::string::npos,
+               "a host without a capture problem must not send a capture status");
+  crossdesk::FreeRemoteAction(advertised);
+  for (const auto& status_field : std::vector<std::string>{
+           "", ",\"capture_status\":null", ",\"capture_status\":1",
+           ",\"capture_status\":{}", ",\"capture_status\":\"\"",
+           ",\"capture_status\":\"future-status\""}) {
+    const auto message =
+        "{\"type\":3,\"host_info\":{\"host_name\":\"Legacy\","
+        "\"display_num\":0,\"displays\":[],\"wayland_share_ended\":true" + status_field + "}}";
+    parsed_host.i.capture_status = crossdesk::HostCaptureStatus::Denied;
+    ok &= Expect(parsed_host.from_json(message) && parsed_host.i.wayland_share_ended &&
+                     parsed_host.i.capture_status == crossdesk::HostCaptureStatus::Normal,
+                 "missing or invalid capture status must not break host info");
+    crossdesk::FreeRemoteAction(parsed_host);
+  }
+
   // Missing and malformed optional versions must not break legacy host info.
   for (const auto& version_field : std::vector<std::string>{
            "", ",\"app_version\":null", ",\"app_version\":123",

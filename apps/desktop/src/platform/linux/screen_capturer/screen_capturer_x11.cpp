@@ -94,6 +94,9 @@ int ScreenCapturerX11::Init(const int fps, cb_desktop_data cb) {
     LOG_ERROR("Cannot connect to X server");
     return -1;
   }
+  int opcode = 0, event = 0, error = 0;
+  if (XQueryExtension(display_, "XWAYLAND", &opcode, &event, &error))
+    LOG_WARN("X server is XWayland; its root window does not show the Wayland desktop");
 
   root_ = DefaultRootWindow(display_);
   shm_available_ = XShmQueryExtension(display_);

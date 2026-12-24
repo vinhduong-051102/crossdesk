@@ -17,6 +17,8 @@
 #include <utility>
 #include <vector>
 
+#include <remote_action.h>
+
 #include "screen_capturer.h"
 
 namespace crossdesk {
@@ -47,6 +49,8 @@ class ScreenCapturerLinux : public ScreenCapturer {
     on_wayland_share_ended_ = std::move(callback);
   }
   bool WaylandWorkerExited() const;
+  // Also explains a failed Init(). Read it before Destroy().
+  HostCaptureStatus CaptureStatus() const;
   bool RefreshIdleDisplays(const std::function<bool(size_t)>& accept) override;
   virtual void SetVideoWanted(bool wanted);
   int SwitchTo(int monitor_index) override;
@@ -79,6 +83,7 @@ class ScreenCapturerLinux : public ScreenCapturer {
   bool capture_announced_ = false;
   bool capture_paused_ = false;
   BackendType backend_ = BackendType::kNone;
+  HostCaptureStatus init_status_ = HostCaptureStatus::Normal;
   bool require_x11_ = false;
   int fps_ = 60;
   cb_desktop_data callback_;

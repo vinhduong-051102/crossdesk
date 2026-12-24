@@ -339,6 +339,7 @@ struct RemoteSession {
   DisconnectLockRequest disconnect_lock_request_;
   bool display_windows_reported_ = false;
   bool wayland_share_ended_ = false;
+  HostCaptureStatus capture_status_ = HostCaptureStatus::Normal;  // Guarded by remote_version_mutex_.
   std::atomic<bool> relative_mouse_supported_{false};
   std::atomic<bool> precise_wheel_supported_{false};
   std::atomic<bool> side_buttons_supported_{false};

@@ -43,6 +43,7 @@ ScreenCapturerLinux::~ScreenCapturerLinux() { Destroy(); }
 
 int ScreenCapturerLinux::Init(const int fps, cb_desktop_data cb) {
   Destroy();
+  init_status_ = HostCaptureStatus::Normal;
 
   if (!cb) {
     LOG_ERROR("Linux screen capturer callback is null");
@@ -113,31 +114,19 @@ int ScreenCapturerLinux::Init(const int fps, cb_desktop_data cb) {
              force_backend);
   }
 
-  const bool wayland_session = IsWaylandSession();
-  if (wayland_session) {
-    if (kDrmBuildEnabled) {
-      LOG_INFO("Wayland session detected, prefer DRM -> X11 -> Wayland");
-      if (InitDrm() == 0) {
-        return 0;
-      }
-    } else {
-      LOG_INFO("Wayland session detected, DRM disabled, prefer X11 -> Wayland");
-    }
-
-    if (InitX11() == 0) {
-      return 0;
-    }
-
-    if (kDrmBuildEnabled) {
-      LOG_WARN(
-          "DRM and X11 init failed in Wayland session, trying Wayland portal");
-    } else {
-      LOG_WARN("X11 init failed in Wayland session, trying Wayland portal");
-    }
+  if (IsWaylandSession()) {
+    // XWayland accepts X11 capture, but its root window stays black. Report a
+    // portal problem instead of hiding it behind a black picture.
     if (kWaylandBuildEnabled) {
+      LOG_INFO("Wayland session detected, using the desktop portal");
       return InitWayland();
     }
+    if (kDrmBuildEnabled) {
+      LOG_WARN("Wayland backend is disabled at build time, using DRM");
+      return InitDrm();
+    }
     LOG_ERROR("Wayland session detected but Wayland backend is disabled");
+    init_status_ = HostCaptureStatus::CaptureFailed;
     return -1;
   }
 
@@ -193,6 +182,14 @@ bool ScreenCapturerLinux::WaylandWorkerExited() const {
 #endif
 }
 
+HostCaptureStatus ScreenCapturerLinux::CaptureStatus() const {
+#if defined(CROSSDESK_HAS_WAYLAND_CAPTURER) && CROSSDESK_HAS_WAYLAND_CAPTURER
+  if (impl_ && UsesWaylandPortal())
+    return static_cast<ScreenCapturerWayland*>(impl_.get())->CaptureStatus();
+#endif
+  return init_status_;
+}
+
 int ScreenCapturerLinux::Start(bool show_cursor) {
   if (!impl_) {
     LOG_ERROR("Linux screen capturer backend is not initialized");
@@ -238,18 +235,11 @@ int ScreenCapturerLinux::Start(bool show_cursor) {
     return 0;
   }
   if (backend_ == BackendType::kDrm && kDrmBuildEnabled) {
-    if (TryFallbackToX11(show_cursor)) {
+    // X11 would only reach the black XWayland root in a Wayland session.
+    if (!IsWaylandSession() && TryFallbackToX11(show_cursor)) {
       return 0;
     }
     if (kWaylandBuildEnabled && TryFallbackToWayland(show_cursor)) {
-      return 0;
-    }
-  }
-  if (backend_ == BackendType::kWayland && kWaylandBuildEnabled) {
-    if (kDrmBuildEnabled && TryFallbackToDrm(show_cursor)) {
-      return 0;
-    }
-    if (TryFallbackToX11(show_cursor)) {
       return 0;
     }
   }
@@ -440,6 +430,7 @@ int ScreenCapturerLinux::InitWayland() {
   auto backend = std::make_unique<ScreenCapturerWayland>(on_wayland_share_ended_);
   const int ret = backend->Init(fps_, callback_);
   if (ret != 0) {
+    init_status_ = backend->CaptureStatus();
     backend->Destroy();
     LOG_WARN("Linux screen capturer Wayland init failed: {}", ret);
     return ret;

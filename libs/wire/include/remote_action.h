@@ -228,6 +228,21 @@ enum class HostPlatform { Unknown, Windows, MacOS, Linux, IOS, Android, HarmonyO
 const char* HostPlatformName(HostPlatform platform);
 HostPlatform ParseHostPlatform(const std::string& platform);
 
+// Why a Linux portal host sends no picture, or accepts no pointer input.
+enum class HostCaptureStatus {
+  Normal,  // Not "None": X11 headers define that name as a macro.
+  WaitingConsent,
+  Denied,
+  ConsentTimeout,
+  PortalUnavailable,
+  PipeWireUnavailable,
+  CaptureFailed,
+  ViewOnly,  // Pictures are sent, but the user did not allow remote interaction.
+};
+
+const char* HostCaptureStatusName(HostCaptureStatus status);
+HostCaptureStatus ParseHostCaptureStatus(const std::string& status);
+
 struct HostInfo {
   char host_name[64];
   std::size_t host_name_size;
@@ -276,6 +291,8 @@ struct HostInfo {
   // A controller advertises this after its cursor receiver is ready.
   bool supports_cursor_image;
   bool wayland_share_ended;  // The host needs a new portal session to resume capture.
+  // Optional; missing or unrecognized values are Normal.
+  HostCaptureStatus capture_status;
 };
 
 struct ServiceStatus {

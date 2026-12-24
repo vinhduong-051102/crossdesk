@@ -451,6 +451,9 @@ int SessionDeviceManager::InitializeScreenCapturer() {
   }
 
   LOG_ERROR("Init screen capturer failed");
+#if defined(__linux__) && !defined(__OHOS__)
+  capture_status_ = static_cast<ScreenCapturerLinux*>(screen_capturer_)->CaptureStatus();
+#endif
   screen_capturer_->Destroy();
   delete screen_capturer_;
   screen_capturer_ = nullptr;
@@ -725,8 +728,9 @@ int SessionDeviceManager::StartMouseController() {
       return 1;
     }
     if (shared_portal &&
-        (!owner_.screen_capturer_is_started_ || capture->WaylandWorkerExited()))
-      return 1;
+        (!owner_.screen_capturer_is_started_ || capture->WaylandWorkerExited() ||
+         capture->CaptureStatus() != HostCaptureStatus::Normal))
+      return 1;  // Do not open a second consent dialog for input alone.
     const auto latest_display_info = screen_capturer_->GetDisplayInfoList();
     if (latest_display_info.empty() ||
         latest_display_info[0].handle == nullptr) {
@@ -1075,6 +1079,11 @@ void SessionDeviceManager::UpdateInteractions(bool window_shortcut_in_progress,
   auto* linux_capture = static_cast<ScreenCapturerLinux*>(screen_capturer_);
   if (owner_.screen_capturer_is_started_ && linux_capture->WaylandWorkerExited()) {
     if (!TryDetachEndedWaylandPointer()) return;
+    // Stopping clears the reason. Without a failure, sharing was just ended.
+    auto status = linux_capture->CaptureStatus();
+    if (status == HostCaptureStatus::ViewOnly || status == HostCaptureStatus::WaitingConsent)
+      status = HostCaptureStatus::Normal;
+    capture_status_ = status;
     StopScreenCapturer();
     SyncDisplayInfo();
     owner_.privacy_.IdleCaptureStopped();
@@ -1114,7 +1123,14 @@ void SessionDeviceManager::UpdateInteractions(bool window_shortcut_in_progress,
                             ? screen_capturer_->CaptureMethod() : "");
 
 #if defined(__linux__) && !defined(__OHOS__)
-  if (share_was_ended != WaylandShareEnded()) {
+  if (owner_.screen_capturer_is_started_)
+    capture_status_ = static_cast<ScreenCapturerLinux*>(screen_capturer_)->CaptureStatus();
+  else if (!WaylandShareEnded() && screen_capturer_)
+    capture_status_ = HostCaptureStatus::Normal;
+  const auto capture_status = CaptureStatus();
+  const bool status_changed =
+      std::exchange(announced_capture_status_, capture_status) != capture_status;
+  if (status_changed || share_was_ended != WaylandShareEnded()) {
     for (const auto& id : controllers)
       if (owner_.IsAuthorizedController(id)) owner_.AnnounceHostCapabilities(id);
   }
@@ -1336,12 +1352,16 @@ bool SessionDeviceManager::SupportsTextInput() const {
 
 bool SessionDeviceManager::SendTextCommand(const std::string& text,
                                           const TextInputContext& context) {
+  // The keyboard shares the capture's portal session. Without permission, its
+  // own session would open another consent dialog and block this thread.
+  if (CaptureStatus() != HostCaptureStatus::Normal) return false;
   return keyboard_capturer_ && keyboard_capturer_->SendTextCommand(text, context) == 0;
 }
 
 bool SessionDeviceManager::SendKeyboardCommand(int key_code, bool is_down,
                                                uint32_t scan_code,
                                                bool extended) {
+  if (is_down && CaptureStatus() != HostCaptureStatus::Normal) return false;
   return keyboard_capturer_ && keyboard_capturer_->SendKeyboardCommand(
                                    key_code, is_down, scan_code, extended) == 0;
 }
@@ -1522,6 +1542,8 @@ void SessionDeviceManager::DestroyDevices() {
   }
   capture_method_.store("");
   wayland_share_ended_ = false;
+  capture_status_ = HostCaptureStatus::Normal;
+  announced_capture_status_ = HostCaptureStatus::Normal;
   capture_stop_pending_ = false;
   owner_.screen_capturer_is_started_ = false;
   screen_sharing_power_.Reset();

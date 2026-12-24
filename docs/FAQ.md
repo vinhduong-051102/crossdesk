@@ -64,7 +64,7 @@ tccutil reset Accessibility cn.crossdesk.app
 
 ## Linux Wayland 无法捕获画面
 
-Wayland 画面捕获依赖启用了 Wayland 支持的构建、宿主系统 PipeWire 0.3 和桌面门户授权；无法捕获时也可在 X11 会话中对比验证。构建选项见 [Linux 构建说明](BUILD.md#linux)。
+Wayland 画面捕获依赖启用了 Wayland 支持的构建、宿主系统 PipeWire 0.3 和桌面门户授权；有人连接时，被控端会弹出共享对话框：选择屏幕，打开允许远程交互的选项，再点击“共享”。未允许远程交互时，控制端只能观看。GNOME 需要 `xdg-desktop-portal-gnome`，KDE 需要 `xdg-desktop-portal-kde`。构建选项见 [Linux 构建说明](BUILD.md#linux)。
 
 ## Linux 电脑未连接显示器或没有图形会话
 
@@ -143,7 +143,7 @@ CrossDesk 会自动选择可用的采集方式，并尝试使用随 Windows 安�
 | Host app receives no microphone audio | Check sharing, input level and microphone permission on the controller. The host normally switches the default input when audio arrives. If the app does not follow the change, [select the virtual microphone](USER_GUIDE_EN.md#microphone-forwarding) in the app. |
 | Use the remote microphone in one app only | On the host, turn off **Settings → General → Privacy → Use the remote microphone as default input** and save. Select the virtual microphone in that app. |
 | Virtual microphone unavailable on a Mac host | Look for `CrossDesk Microphone` in **System Settings → Sound → Input** on that Mac. [Check the Mac host’s virtual microphone](USER_GUIDE_EN.md#macos-virtual-microphone) |
-| No capture on Linux Wayland | Check the Wayland build option, host PipeWire 0.3, and desktop portal permission. Compare with an X11 session. See [Linux build instructions](BUILD_EN.md#linux). |
+| No capture on Linux Wayland | Check the Wayland build option, host PipeWire 0.3, and desktop portal permission. When someone connects, the host shows a sharing dialog: select a screen, allow remote interaction, and click **Share**. Without remote interaction the controller can only watch. GNOME needs `xdg-desktop-portal-gnome`, KDE needs `xdg-desktop-portal-kde`. See [Linux build instructions](BUILD_EN.md#linux). |
 | Linux host has no monitor or graphical session | Start CrossDesk normally to automatically discover and select your existing desktop, preserving its Dock and apps; no display number is needed. A bare Xvfb shows only CrossDesk on a black background; use an existing session or install Xfce and specify `--headless-session startxfce4`. See [Linux headless operation](HEADLESS_EN.md). |
 | Cannot control a Windows lock screen | Install/start CrossDesk Service and keep the host client running. See [service commands](../README.md#windows-service). |
 | Android can connect but cannot type a Windows login password | Locking on disconnect does not verify service availability. Check CrossDesk Service, then compare the phone IME with **Computer keyboard** in the remote keyboard panel. Include both client versions, installer/portable edition, and both keyboard results in the report. |

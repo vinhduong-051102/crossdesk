@@ -155,10 +155,30 @@ std::optional<MouseFlag> PointerButtonFlag(int button, bool down) {
   }
 }
 
+bool HostSendsPictures(HostCaptureStatus status) {
+  return status == HostCaptureStatus::Normal || status == HostCaptureStatus::ViewOnly;
+}
+
+// Why the host sends no picture, or empty when it should be sending one.
+std::string MissingPictureReason(HostCaptureStatus status, bool share_ended, int language) {
+  switch (status) {
+    case HostCaptureStatus::WaitingConsent: return localization::wayland_waiting_consent[language];
+    case HostCaptureStatus::Denied: return localization::wayland_share_denied[language];
+    case HostCaptureStatus::ConsentTimeout: return localization::wayland_consent_timeout[language];
+    case HostCaptureStatus::PortalUnavailable:
+      return localization::wayland_portal_unavailable[language];
+    case HostCaptureStatus::PipeWireUnavailable:
+      return localization::wayland_pipewire_missing[language];
+    case HostCaptureStatus::CaptureFailed: return localization::wayland_capture_failed[language];
+    default: break;
+  }
+  return share_ended ? localization::wayland_share_ended[language] : std::string{};
+}
+
 void RequestDisplayKeyFrame(gui_detail::RemoteSession& session, int display) {
   {
     std::lock_guard lock(session.remote_version_mutex_);
-    if (session.wayland_share_ended_) return;
+    if (session.wayland_share_ended_ || !HostSendsPictures(session.capture_status_)) return;
   }
   const auto& id = session.lan_session_ ? session.lan_session_->remote_id : session.remote_id_;
   const auto stream = MakeDisplayStreamId(display);
@@ -6739,10 +6759,22 @@ void GuiApplication::SyncStreamRecovery(StreamView& view) {
       return;
     }
     // Minimized streams may deliberately be unsubscribed by SyncGallery.
-    if (!view.Visible() || view.recovery_deadline == steady_clock::time_point{})
+    std::string reason;
+    bool waiting_consent = false;
+    {
+      std::lock_guard lock(props->remote_version_mutex_);
+      waiting_consent = props->capture_status_ == HostCaptureStatus::WaitingConsent;
+      reason = MissingPictureReason(props->capture_status_, props->wayland_share_ended_, language);
+    }
+    // Somebody may need more time than this to answer the host's dialog.
+    if (!view.Visible() || waiting_consent ||
+        view.recovery_deadline == steady_clock::time_point{})
       view.recovery_deadline = now + seconds(15);
     failed = now >= view.recovery_deadline;
-    if (failed) {
+    if (!reason.empty()) {
+      message = reason;
+      failed = !waiting_consent;
+    } else if (failed) {
       props->join_error_ = "等待远端画面超时，请重新连接。";
       message = localization::Literal(props->join_error_, language);
       CloseRemoteSession(props);
@@ -7445,6 +7477,7 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
   std::optional<bool> remote_service_available;
   bool elevated_input_blocked = false;
   bool wayland_share_ended = false;
+  auto capture_status = HostCaptureStatus::Normal;
   std::string remote_version;
   HostPlatform remote_platform = HostPlatform::Unknown;
   if (status == MiniRtcConnectionConnected) {
@@ -7458,6 +7491,7 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
     elevated_input_blocked = props->remote_elevated_input_blocked_;
     if (props->net_traffic_stats_button_pressed_) remote_version = props->remote_app_version_;
     wayland_share_ended = props->wayland_share_ended_;
+    capture_status = props->capture_status_;
     // Wait for host_info: a version still in transit is not a legacy peer.
     if (props->remote_host_info_received_ && !props->remote_update_dismissed_) {
       remote_update_available = props->remote_app_version_.empty() ||
@@ -7507,10 +7541,14 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
   const bool windows_host = remote_platform == HostPlatform::Windows;
   stream->set_shortcuts_visible(windows_host);
   stream->set_secure_attention_available(windows_host && remote_service_available == true);
-  stream->set_input_warning(UiText(
-      windows_host && elevated_input_blocked && !props->view_only_
-          ? localization::remote_elevated_input_blocked[localization_language_index_]
-          : std::string{}));
+  std::string input_warning;
+  if (!props->view_only_) {
+    if (windows_host && elevated_input_blocked)
+      input_warning = localization::remote_elevated_input_blocked[localization_language_index_];
+    else if (capture_status == HostCaptureStatus::ViewOnly)
+      input_warning = localization::wayland_view_only[localization_language_index_];
+  }
+  stream->set_input_warning(UiText(input_warning));
   stream->set_service_warning(UiText(
       windows_host && remote_service_available == false
           ? localization::remote_service_unavailable_message[localization_language_index_]
@@ -7519,13 +7557,18 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
   const bool hevc_timeout = status == MiniRtcConnectionConnected &&
       !codecs.hevc_timeout_stream.empty() &&
       codecs.hevc_timeout_stream == MakeDisplayStreamId(props->selected_display_);
-  stream->set_video_warning(UiText(wayland_share_ended
-      ? localization::wayland_share_ended[localization_language_index_]
+  const auto missing_picture =
+      MissingPictureReason(capture_status, wayland_share_ended, localization_language_index_);
+  const bool waiting_consent = capture_status == HostCaptureStatus::WaitingConsent;
+  const bool waiting_for_frame =
+      status == MiniRtcConnectionConnected && !stream->get_has_frame() &&
+      (waiting_consent || (!hevc_timeout && missing_picture.empty()));
+  // The consent hint takes the place of the picture. It only needs the banner
+  // while an old picture is still on screen.
+  stream->set_video_warning(UiText(
+      !missing_picture.empty() ? (waiting_for_frame ? std::string{} : missing_picture)
       : hevc_timeout ? localization::remote_hevc_timeout[localization_language_index_]
                      : std::string{}));
-  const bool waiting_for_frame =
-      status == MiniRtcConnectionConnected &&
-      !hevc_timeout && !wayland_share_ended && !stream->get_has_frame();
   // Once the peer is connected, the frame-waiting hint replaces the
   // connection status. Keeping these states mutually exclusive also avoids a
   // transient overlap when both properties are synchronized in one tick.
@@ -7534,9 +7577,9 @@ void GuiApplication::SyncStreamWindow(StreamView& view) {
               ? std::string{}
               : ConnectionStatusText(status, localization_language_index_)));
   stream->set_receiving_text(UiText(
-          waiting_for_frame
-              ? localization::receiving_screen[localization_language_index_]
-              : std::string{}));
+          !waiting_for_frame ? std::string{}
+          : waiting_consent ? missing_picture
+                            : localization::receiving_screen[localization_language_index_]));
   stream->set_mouse_control_enabled(props->control_mouse_);
   stream->set_view_only(props->view_only_);
   if (visible || status != MiniRtcConnectionConnected) {

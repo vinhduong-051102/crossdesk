@@ -290,7 +290,7 @@ bool SendPortalRequestAndHandleResponse(
     const std::function<bool(DBusMessage*)>& append_message_args,
     const std::atomic<bool>& running,
     const std::function<bool(uint32_t, DBusMessageIter*)>& handle_results,
-    std::string* request_path_out = nullptr) {
+    std::string* request_path_out = nullptr, bool* no_response = nullptr) {
   if (!connection || !interface_name || interface_name[0] == '\0' ||
       !method_name || method_name[0] == '\0') {
     return false;
@@ -333,7 +333,12 @@ bool SendPortalRequestAndHandleResponse(
   DBusMessage* response =
       WaitForPortalResponse(connection, request_path, running);
   if (!response) {
-    LOG_ERROR("Timed out waiting for {} response", method_name);
+    if (running) {
+      LOG_ERROR("Timed out waiting for {} response", method_name);
+    } else {
+      LOG_INFO("Stopped waiting for {} response", method_name);
+    }
+    if (no_response) *no_response = true;
     return false;
   }
 
@@ -353,6 +358,41 @@ bool SendPortalRequestAndHandleResponse(
 }
 
 }  // namespace
+
+// The portal can be installed but not running yet. The first method call then
+// starts it, so a missing owner alone does not make capture impossible.
+static bool IsPortalActivatable(DBusConnection* connection) {
+  DBusMessage* message = dbus_message_new_method_call(
+      DBUS_SERVICE_DBUS, DBUS_PATH_DBUS, DBUS_INTERFACE_DBUS,
+      "ListActivatableNames");
+  if (!message) return false;
+
+  DBusError error;
+  dbus_error_init(&error);
+  DBusMessage* reply = dbus_connection_send_with_reply_and_block(
+      connection, message, 1000, &error);
+  dbus_message_unref(message);
+  if (!reply) {
+    LogDbusError("ListActivatableNames", &error);
+    dbus_error_free(&error);
+    return false;
+  }
+
+  bool found = false;
+  char** names = nullptr;
+  int count = 0;
+  if (dbus_message_get_args(reply, &error, DBUS_TYPE_ARRAY, DBUS_TYPE_STRING,
+                            &names, &count, DBUS_TYPE_INVALID)) {
+    for (int i = 0; i < count && !found; ++i)
+      found = strcmp(names[i], kPortalBusName) == 0;
+    dbus_free_string_array(names);
+  } else {
+    LogDbusError("dbus_message_get_args(activatable names)", &error);
+    dbus_error_free(&error);
+  }
+  dbus_message_unref(reply);
+  return found;
+}
 
 bool ScreenCapturerWayland::CheckPortalAvailability() const {
   DBusError error;
@@ -374,8 +414,9 @@ bool ScreenCapturerWayland::CheckPortalAvailability() const {
     return false;
   }
 
+  const bool available = has_owner || IsPortalActivatable(connection);
   dbus_connection_unref(connection);
-  return has_owner == TRUE;
+  return available;
 }
 
 bool ScreenCapturerWayland::ConnectSessionBus() {
@@ -650,6 +691,11 @@ bool ScreenCapturerWayland::StartPortalSession() {
   const char* parent_window = "";
   pointer_granted_ = false;
   WaylandPortalStream portal_stream;
+  // Without an answer to the request, the portal itself is the problem.
+  auto failure = HostCaptureStatus::PortalUnavailable;
+  bool no_response = false;
+  LOG_INFO("Waiting for screen sharing consent on this computer");
+  capture_status_ = HostCaptureStatus::WaitingConsent;
   const bool ok = SendPortalRequestAndHandleResponse(
       dbus_connection_, kPortalRemoteDesktopInterface, "Start", "Start",
       [&](DBusMessage* message) {
@@ -671,6 +717,9 @@ bool ScreenCapturerWayland::StartPortalSession() {
         if (response_code != 0) {
           LOG_ERROR("Start was denied or malformed, response={}",
                     response_code);
+          // The portal reports 1 for a user who cancelled the dialog.
+          failure = response_code == 1 ? HostCaptureStatus::Denied
+                                       : HostCaptureStatus::CaptureFailed;
           return false;
         }
 
@@ -710,18 +759,20 @@ bool ScreenCapturerWayland::StartPortalSession() {
         touch_granted_ = (granted_devices & 4u) != 0;
         pointer_granted_ = (granted_devices & kRemoteDesktopDevicePointer) != 0;
         return true;
-      });
+      },
+      nullptr, &no_response);
   if (!ok) {
+    capture_status_ = no_response ? HostCaptureStatus::ConsentTimeout : failure;
     return false;
   }
 
   if (pipewire_node_id_ == 0) {
     LOG_ERROR("Start response did not include a PipeWire node id");
+    capture_status_ = HostCaptureStatus::CaptureFailed;
     return false;
   }
   if (!pointer_granted_) {
-    LOG_ERROR("Start response did not grant pointer control");
-    return false;
+    LOG_WARN("Remote interaction was not allowed; sharing the screen view-only");
   }
 
   shared_session_registered_ =
@@ -731,6 +782,8 @@ bool ScreenCapturerWayland::StartPortalSession() {
   if (!shared_session_registered_) {
     LOG_WARN("Failed to publish shared Wayland portal session");
   }
+  capture_status_ = pointer_granted_ ? HostCaptureStatus::Normal
+                                     : HostCaptureStatus::ViewOnly;
 
   LOG_INFO(
       "Wayland screencast ready, node_id={}, portal space={}x{}, absolute "

@@ -203,6 +203,15 @@ const char* PipeWireConnectModeName(
   }
 }
 
+const char* BufferTypeName(uint32_t type) {
+  switch (type) {
+    case SPA_DATA_MemPtr: return "MemPtr";
+    case SPA_DATA_MemFd: return "MemFd";
+    case SPA_DATA_DmaBuf: return "DmaBuf";
+    default: return "other";
+  }
+}
+
 int64_t NowMs() {
   return std::chrono::duration_cast<std::chrono::milliseconds>(
              std::chrono::steady_clock::now().time_since_epoch())
@@ -722,6 +731,7 @@ bool ScreenCapturerWayland::SetupPipeWireStream(bool relaxed_connect,
   pipewire_format_ready_.store(false);
   pipewire_stream_start_ms_.store(NowMs());
   pipewire_has_frame_ = false;
+  dropped_frames_ = {};
 
   uint8_t buffer[4096];
   spa_pod_builder builder = SPA_POD_BUILDER_INIT(buffer, sizeof(buffer));
@@ -944,6 +954,34 @@ void ScreenCapturerWayland::HandleCursorMetadata(const spa_meta& metadata) {
   }
 }
 
+void ScreenCapturerWayland::LogDroppedFrame(DropReason reason,
+                                            const spa_buffer* buffer) {
+  // A broken stream drops every frame, so only log at powers of two.
+  const uint32_t count = ++dropped_frames_[static_cast<size_t>(reason)];
+  if ((count & (count - 1)) != 0) return;
+
+  const char* text = "";
+  switch (reason) {
+    case DropReason::kNoData: text = "buffer has no data"; break;
+    case DropReason::kUnmapped: text = "buffer is not mapped"; break;
+    case DropReason::kEmpty: text = "buffer is empty"; break;
+    case DropReason::kFormat: text = "video format is not ready"; break;
+    case DropReason::kConversion: text = "conversion to NV12 failed"; break;
+  }
+  const auto* format = FindPixelFormat(spa_video_format_);
+  const spa_data* data =
+      buffer && buffer->n_datas > 0 ? buffer->datas : nullptr;
+  const spa_chunk* chunk = data ? data->chunk : nullptr;
+  LOG_WARN(
+      "PipeWire frame dropped: {} (count={}, buffer={}/{}, planes={}, "
+      "format={}/{}, size={}x{}, chunk size={}, stride={}, flags={})",
+      text, count, data ? BufferTypeName(data->type) : "none",
+      data ? data->type : 0u, buffer ? buffer->n_datas : 0u,
+      format ? format->name : "unknown", spa_video_format_, frame_width_,
+      frame_height_, chunk ? chunk->size : 0u, chunk ? chunk->stride : 0,
+      chunk ? chunk->flags : 0);
+}
+
 void ScreenCapturerWayland::HandlePipeWireBuffer() {
   const PipeWireDynamicApi* pipewire = GetPipeWireApi();
   if (!pw_stream_ || !pipewire) {
@@ -964,6 +1002,7 @@ void ScreenCapturerWayland::HandlePipeWireBuffer() {
 
   spa_buffer* spa_buffer = buffer->buffer;
   if (!spa_buffer) {
+    LogDroppedFrame(DropReason::kNoData, nullptr);
     requeue();
     return;
   }
@@ -993,6 +1032,15 @@ void ScreenCapturerWayland::HandlePipeWireBuffer() {
   if (spa_buffer->n_datas == 0 || !spa_buffer->datas ||
       !spa_buffer->datas[0].data || !spa_buffer->datas[0].chunk ||
       !spa_buffer->datas[0].chunk->size) {
+    const spa_data* data = spa_buffer->n_datas > 0 ? spa_buffer->datas : nullptr;
+    if (!data || !data->chunk) {
+      LogDroppedFrame(DropReason::kNoData, spa_buffer);
+    } else if (data->chunk->size) {
+      LogDroppedFrame(DropReason::kUnmapped, spa_buffer);
+    } else if (!pipewire_has_frame_) {
+      // Later empty buffers are normal cursor-only updates.
+      LogDroppedFrame(DropReason::kEmpty, spa_buffer);
+    }
     requeue();
     return;
   }
@@ -1022,6 +1070,7 @@ void ScreenCapturerWayland::DeliverPendingFrame() {
 
   const auto* format = FindPixelFormat(spa_video_format_);
   if (!pipewire_format_ready_ || !format) {
+    LogDroppedFrame(DropReason::kFormat, buffer->buffer);
     requeue();
     return;
   }
@@ -1056,10 +1105,16 @@ void ScreenCapturerWayland::DeliverPendingFrame() {
 
   const int result = format->to_nv12(src, stride, y, even_width, uv, even_width,
                                      even_width, even_height);
+  if (result != 0) LogDroppedFrame(DropReason::kConversion, buffer->buffer);
+  const uint32_t buffer_type = data.type;
   requeue();
   if (result != 0) return;
 
-  pipewire_has_frame_ = true;
+  if (!pipewire_has_frame_.exchange(true)) {
+    LOG_INFO("First PipeWire frame: buffer={}/{}, format={}, size={}x{}, stride={}",
+             BufferTypeName(buffer_type), buffer_type, format->name, frame_width_,
+             frame_height_, stride);
+  }
   SendCurrentFrame();
   ScheduleIdleRefresh();
 }

@@ -651,6 +651,7 @@ void PeerEventHandler::ProcessConnectionStatus(MiniRtcConnectionStatus status,
           props->display_info_list_.clear();
           props->display_windows_.SetDisplayCount(0);
           props->wayland_share_ended_ = false;
+          props->capture_status_ = HostCaptureStatus::Normal;
           props->relative_mouse_supported_ = false;
           props->precise_wheel_supported_ = false;
           props->side_buttons_supported_ = false;
@@ -939,6 +940,7 @@ nlohmann::json GuiRuntime::BuildHostInformation(bool advertise_trust,
   action.i.supports_native_pen = devices_.SupportsNativePen();
   action.i.uses_wayland_pointer = devices_.UsesWaylandPointer();
   action.i.wayland_share_ended = !advertise_trust && devices_.WaylandShareEnded();
+  if (!advertise_trust) action.i.capture_status = devices_.CaptureStatus();
   action.i.supports_display_windows = devices_.SupportsDisplayWindows();
   action.i.supports_display_input = action.i.supports_display_windows;
   action.i.supports_separate_display_cursor = action.i.supports_display_windows;

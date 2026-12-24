@@ -136,6 +136,7 @@ void ResetHostInfo(HostInfo& info) {
   info.supports_native_pen = false;
   info.uses_wayland_pointer = false;
   info.wayland_share_ended = false;
+  info.capture_status = HostCaptureStatus::Normal;
   info.supports_relative_mouse = false;
   info.supports_precise_wheel = false;
   info.supports_side_buttons = false;
@@ -220,6 +221,29 @@ HostPlatform ParseHostPlatform(const std::string& platform) {
   if (platform == "android") return HostPlatform::Android;
   if (platform == "harmonyos") return HostPlatform::HarmonyOS;
   return HostPlatform::Unknown;
+}
+
+const char* HostCaptureStatusName(HostCaptureStatus status) {
+  switch (status) {
+    case HostCaptureStatus::WaitingConsent: return "waiting_consent";
+    case HostCaptureStatus::Denied: return "denied";
+    case HostCaptureStatus::ConsentTimeout: return "consent_timeout";
+    case HostCaptureStatus::PortalUnavailable: return "portal_unavailable";
+    case HostCaptureStatus::PipeWireUnavailable: return "pipewire_unavailable";
+    case HostCaptureStatus::CaptureFailed: return "capture_failed";
+    case HostCaptureStatus::ViewOnly: return "view_only";
+    default: return "normal";
+  }
+}
+
+HostCaptureStatus ParseHostCaptureStatus(const std::string& status) {
+  for (const auto value : {HostCaptureStatus::WaitingConsent, HostCaptureStatus::Denied,
+                           HostCaptureStatus::ConsentTimeout, HostCaptureStatus::PortalUnavailable,
+                           HostCaptureStatus::PipeWireUnavailable, HostCaptureStatus::CaptureFailed,
+                           HostCaptureStatus::ViewOnly}) {
+    if (status == HostCaptureStatusName(value)) return value;
+  }
+  return HostCaptureStatus::Normal;
 }
 
 RemoteAction MakeHostInformation(const std::string& host_name,
@@ -543,6 +567,8 @@ std::string RemoteAction::ToJson(const RemoteAction& action) {
       }
       if (action.i.uses_wayland_pointer) object["host_info"]["uses_wayland_pointer"] = true;
       if (action.i.wayland_share_ended) object["host_info"]["wayland_share_ended"] = true;
+      if (action.i.capture_status != HostCaptureStatus::Normal)
+        object["host_info"]["capture_status"] = HostCaptureStatusName(action.i.capture_status);
       if (!action.display_resolutions.empty())
         object["host_info"]["display_resolutions"] =
             DisplayResolutionsJson(action.display_resolutions);
@@ -964,6 +990,10 @@ bool RemoteAction::FromJson(const std::string& json_string,
         output.i.supports_native_pen = host_info_object.value("supports_native_pen", false);
         output.i.uses_wayland_pointer = host_info_object.value("uses_wayland_pointer", false);
         output.i.wayland_share_ended = host_info_object.value("wayland_share_ended", false);
+        const auto capture_status = host_info_object.find("capture_status");
+        if (capture_status != host_info_object.end() && capture_status->is_string())
+          output.i.capture_status =
+              ParseHostCaptureStatus(capture_status->get_ref<const std::string&>());
         output.i.supports_display_input = host_info_object.value("supports_display_input", false);
         output.i.supports_separate_display_cursor = host_info_object.value("supports_separate_display_cursor", false);
         output.i.display_windows_reported = host_info_object.contains("supports_display_windows");

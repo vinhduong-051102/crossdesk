@@ -126,9 +126,11 @@ void GuiRuntime::InitializeLan() {
     params.user_data = events.get();
     size_t displays = 0;
     if (session->incoming) {
-      if (devices_.EnsureCaptureReady() != 0)
+      // Connect anyway when the host can explain why it has no picture.
+      if (devices_.EnsureCaptureReady() != 0 &&
+          devices_.CaptureStatus() == HostCaptureStatus::Normal)
         throw std::runtime_error("Capture initialization failed");
-      displays = devices_.DisplayStreamCount();
+      displays = std::max<size_t>(1, devices_.DisplayStreamCount());
     } else {
       params.on_receive_video_frame = PeerEventHandler::OnReceiveVideoBuffer;
       auto props = FindRemoteSession(session->key);
