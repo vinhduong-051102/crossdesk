@@ -50,7 +50,7 @@ target_end()
 
 target("crossdesk-cli")
     set_kind("binary")
-    set_version("1.9.0")
+    set_version("1.9.1")
     add_deps("crossdesk_terminal", "path_manager")
     add_files("main.cpp")
     add_files("agent.cpp", "automation_protocol.cpp", "video_server.cpp")

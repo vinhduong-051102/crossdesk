@@ -1,5 +1,10 @@
 {
   "zh-CN": [
+    "1.9.1 更新内容",
+    "改进 Linux Wayland 屏幕采集：在 Wayland 会话中始终通过系统的屏幕共享功能取得画面，不再改用可能只有黑屏的 X11 采集方式。",
+    "无法显示远程画面时，控制端会说明原因：等待对方同意、已被拒绝、等待超时、缺少系统组件或采集失败。对方只允许观看时，仍会显示画面。",
+    "请在两台电脑上都安装 1.9.1。如果有一台仍是旧版本，可能看不到原因或仍然黑屏。",
+    "尚未在运行 Ubuntu 26.04（GNOME 50）的真实电脑上测试，黑屏问题可能仍会出现。",
     "1.9.0 更新内容",
     "剪贴板同步更稳定：桌面之间可按需同步图片，文本粘贴更可靠，失败时会自动重试。",
     "集成 KeyVault：连接局域网主机时可从 KeyVault 选择已保存的主机密码。",
@@ -48,6 +53,11 @@
     "在 Windows 上升级时，若远程解锁组件正在使用，安装程序可延后更新该组件。收到重启提示后，可在方便时重启 Windows 完成更新。"
   ],
   "en-US": [
+    "What’s New in 1.9.1",
+    "Improved Linux Wayland screen capture: Wayland sessions always use the system’s screen sharing and no longer switch to X11 capture, which could show only a black screen.",
+    "When the remote picture cannot be shown, the controller now gives the reason: waiting for approval, declined, timed out, missing system components, or capture failed. If only viewing is allowed, the picture is still shown.",
+    "Install 1.9.1 on both computers. If one still runs an older version, you may see no reason or still get a black screen.",
+    "Not yet tested on a real computer running Ubuntu 26.04 (GNOME 50), so the black screen may still occur there.",
     "What’s New in 1.9.0",
     "More reliable clipboard sync: images sync on demand between desktops, text pastes are more dependable, and failed transfers retry automatically.",
     "KeyVault integration: pick a saved host password from KeyVault when connecting to a LAN host.",
@@ -96,6 +106,11 @@
     "On Windows, the installer can defer updating the remote unlock component if it is in use. If prompted, restart Windows when convenient to finish the update."
   ],
   "zh-Hant": [
+    "1.9.1 更新內容",
+    "改善 Linux Wayland 螢幕擷取：在 Wayland 工作階段中一律透過系統的螢幕分享功能取得畫面，不再改用可能只有黑畫面的 X11 擷取方式。",
+    "無法顯示遠端畫面時，控制端會說明原因：等待對方同意、已被拒絕、等待逾時、缺少系統元件或擷取失敗。對方只允許觀看時，仍會顯示畫面。",
+    "請在兩台電腦上都安裝 1.9.1。如果有一台仍是舊版本，可能看不到原因或仍然黑畫面。",
+    "尚未在執行 Ubuntu 26.04（GNOME 50）的實體電腦上測試，黑畫面問題可能仍會出現。",
     "1.9.0 更新內容",
     "剪貼簿同步更穩定：桌面之間可按需同步圖片，文字貼上更可靠，失敗時會自動重試。",
     "整合 KeyVault：連線區域網路主機時可從 KeyVault 選擇已儲存的主機密碼。",
@@ -144,6 +159,11 @@
     "在 Windows 上升級時，若遠端解鎖元件正在使用中，可延後更新。若安裝程式提示需要重新啟動，可在方便時重新啟動 Windows 完成更新。"
   ],
   "ru-RU": [
+    "Что нового в версии 1.9.1",
+    "Улучшен захват экрана в Linux Wayland: в сеансе Wayland всегда используется системная демонстрация экрана без перехода на захват X11, который мог показывать только чёрный экран.",
+    "Если удалённое изображение недоступно, управляющее устройство показывает причину: ожидание разрешения, отказ, истечение времени, нет системных компонентов или сбой захвата. Если разрешён только просмотр, изображение всё равно показывается.",
+    "Установите 1.9.1 на оба компьютера. Если на одном из них осталась старая версия, причина может не отображаться или экран может остаться чёрным.",
+    "Ещё не проверено на реальном компьютере с Ubuntu 26.04 (GNOME 50), поэтому чёрный экран там всё ещё возможен.",
     "Что нового в версии 1.9.0",
     "Более надёжная синхронизация буфера обмена: изображения передаются между компьютерами по запросу, вставка текста стабильнее, сбои повторяются автоматически.",
     "Интеграция с KeyVault: при подключении к хосту в локальной сети можно выбрать сохранённый пароль из KeyVault.",
@@ -192,6 +212,11 @@
     "Если компонент удалённой разблокировки используется, установщик может отложить его обновление. При появлении соответствующего сообщения перезагрузите Windows в удобное время, чтобы завершить обновление."
   ],
   "ja": [
+    "1.9.1 の更新内容",
+    "Linux Wayland の画面キャプチャを改善：Wayland セッションでは常にシステムの画面共有を使用し、黒い画面しか映らないことがある X11 キャプチャには切り替えません。",
+    "リモート画面を表示できない場合、操作側に理由を表示します：承認待ち、拒否、時間切れ、システムコンポーネントの不足、キャプチャ失敗。閲覧のみ許可された場合も画面は表示されます。",
+    "両方のコンピューターに 1.9.1 をインストールしてください。片方が古いバージョンのままだと、理由が表示されないか、黒い画面のままになることがあります。",
+    "Ubuntu 26.04（GNOME 50）の実機ではまだテストしていないため、黒い画面が残る可能性があります。",
     "1.9.0 の更新内容",
     "クリップボード同期がより安定：デスクトップ間で画像を必要に応じて同期し、テキストの貼り付けもより確実になり、失敗時は自動で再試行します。",
     "KeyVault 連携：LAN ホストへの接続時に、KeyVault に保存したホストのパスワードを選択できます。",
@@ -240,6 +265,11 @@
     "Windows でリモートロック解除コンポーネントが使用中の場合、更新を延期できるようになりました。再起動の案内が表示されたら、都合のよいときに Windows を再起動して更新を完了してください。"
   ],
   "ko": [
+    "1.9.1 업데이트 내용",
+    "Linux Wayland 화면 캡처 개선: Wayland 세션에서는 항상 시스템의 화면 공유를 사용하며, 검은 화면만 보일 수 있는 X11 캡처로 전환하지 않습니다.",
+    "원격 화면을 표시할 수 없으면 제어하는 쪽에 이유를 표시합니다: 승인 대기, 거부됨, 시간 초과, 시스템 구성 요소 누락 또는 캡처 실패. 보기만 허용된 경우에도 화면은 표시됩니다.",
+    "두 컴퓨터 모두에 1.9.1을 설치하세요. 한쪽이 이전 버전이면 이유가 표시되지 않거나 검은 화면이 계속될 수 있습니다.",
+    "Ubuntu 26.04(GNOME 50)를 실행하는 실제 컴퓨터에서는 아직 테스트하지 않았으므로 검은 화면이 계속 나타날 수 있습니다.",
     "1.9.0 업데이트 내용",
     "더 안정적인 클립보드 동기화: 데스크톱 간 이미지를 필요할 때 동기화하고, 텍스트 붙여넣기가 더 안정적이며, 실패 시 자동으로 다시 시도합니다.",
     "KeyVault 연동: LAN 호스트에 연결할 때 KeyVault에 저장된 호스트 암호를 선택할 수 있습니다.",
@@ -288,6 +318,11 @@
     "Windows에서 원격 잠금 해제 구성 요소가 사용 중이면 설치 프로그램이 해당 업데이트를 미룰 수 있습니다. 다시 시작하라는 안내가 표시되면 편한 시간에 Windows를 다시 시작해 업데이트를 완료하세요."
   ],
   "de": [
+    "Neuerungen in 1.9.1",
+    "Verbesserte Bildschirmaufnahme unter Linux Wayland: Wayland-Sitzungen nutzen immer die Bildschirmfreigabe des Systems und wechseln nicht mehr zur X11-Aufnahme, die mitunter nur ein schwarzes Bild lieferte.",
+    "Wenn das entfernte Bild nicht angezeigt werden kann, nennt das steuernde Gerät jetzt den Grund: Warten auf Zustimmung, abgelehnt, Zeit abgelaufen, fehlende Systemkomponenten oder Aufnahme fehlgeschlagen. Ist nur Zusehen erlaubt, wird das Bild trotzdem angezeigt.",
+    "Installieren Sie 1.9.1 auf beiden Computern. Läuft auf einem noch eine ältere Version, wird möglicherweise kein Grund angezeigt oder der Bildschirm bleibt schwarz.",
+    "Noch nicht auf einem echten Computer mit Ubuntu 26.04 (GNOME 50) getestet. Dort kann der schwarze Bildschirm weiterhin auftreten.",
     "Neuerungen in 1.9.0",
     "Zuverlässigere Zwischenablage-Synchronisierung: Bilder werden bei Bedarf zwischen Desktops übertragen, Text wird zuverlässiger eingefügt und Fehlschläge werden automatisch wiederholt.",
     "KeyVault-Integration: Beim Verbinden mit einem LAN-Host kann ein gespeichertes Host-Passwort aus KeyVault gewählt werden.",
@@ -336,6 +371,11 @@
     "Ist die Komponente zur Fernentsperrung in Gebrauch, kann das Installationsprogramm die Aktualisierung verschieben. Starten Sie Windows bei entsprechender Aufforderung zu einem passenden Zeitpunkt neu, um das Update abzuschließen."
   ],
   "fr": [
+    "Nouveautés de la version 1.9.1",
+    "Capture d’écran améliorée sous Linux Wayland : les sessions Wayland utilisent toujours le partage d’écran du système et ne passent plus à la capture X11, qui pouvait n’afficher qu’un écran noir.",
+    "Lorsque l’image distante ne peut pas être affichée, l’appareil qui contrôle en indique désormais la raison : attente d’autorisation, refus, délai dépassé, composants système manquants ou échec de la capture. Si seul l’affichage est autorisé, l’image reste visible.",
+    "Installez la version 1.9.1 sur les deux ordinateurs. Si l’un d’eux utilise encore une ancienne version, la raison peut ne pas s’afficher ou l’écran peut rester noir.",
+    "Pas encore testé sur un ordinateur réel sous Ubuntu 26.04 (GNOME 50) : l’écran noir peut encore s’y produire.",
     "Nouveautés de la version 1.9.0",
     "Synchronisation du presse-papiers plus fiable : images synchronisées à la demande entre ordinateurs, collage de texte plus sûr et nouvelles tentatives automatiques en cas d’échec.",
     "Intégration KeyVault : choisissez un mot de passe d’hôte enregistré dans KeyVault lors de la connexion à un hôte du réseau local.",
@@ -384,6 +424,11 @@
     "Si le composant de déverrouillage à distance est en cours d’utilisation, le programme d’installation peut reporter sa mise à jour. Si vous y êtes invité, redémarrez Windows à votre convenance pour la terminer."
   ],
   "es": [
+    "Novedades de la versión 1.9.1",
+    "Captura de pantalla mejorada en Linux Wayland: las sesiones de Wayland usan siempre la función de compartir pantalla del sistema y ya no cambian a la captura de X11, que podía mostrar solo una pantalla negra.",
+    "Cuando no se puede mostrar la imagen remota, el equipo que controla indica el motivo: a la espera de aprobación, rechazado, tiempo agotado, faltan componentes del sistema o error de captura. Si solo se permite ver, la imagen se muestra igualmente.",
+    "Instala la versión 1.9.1 en ambos ordenadores. Si uno sigue con una versión anterior, puede que no aparezca el motivo o que la pantalla siga en negro.",
+    "Aún no se ha probado en un ordenador real con Ubuntu 26.04 (GNOME 50), así que la pantalla negra todavía puede aparecer.",
     "Novedades de la versión 1.9.0",
     "Sincronización del portapapeles más fiable: las imágenes se sincronizan bajo demanda entre escritorios, el pegado de texto es más seguro y los fallos se reintentan automáticamente.",
     "Integración con KeyVault: elige una contraseña de host guardada en KeyVault al conectarte a un host de la red local.",
@@ -432,6 +477,11 @@
     "Si el componente de desbloqueo remoto está en uso, el instalador puede aplazar su actualización. Si aparece el aviso, reinicia Windows cuando te resulte conveniente para completarla."
   ],
   "pt-BR": [
+    "Novidades da versão 1.9.1",
+    "Captura de tela aprimorada no Linux Wayland: as sessões Wayland sempre usam o compartilhamento de tela do sistema e não mudam mais para a captura X11, que podia mostrar apenas uma tela preta.",
+    "Quando a imagem remota não pode ser exibida, o dispositivo que controla agora informa o motivo: aguardando aprovação, recusado, tempo esgotado, componentes do sistema ausentes ou falha na captura. Se apenas a visualização for permitida, a imagem ainda será exibida.",
+    "Instale a versão 1.9.1 nos dois computadores. Se um deles ainda usar uma versão anterior, o motivo pode não aparecer ou a tela pode continuar preta.",
+    "Ainda não foi testado em um computador real com Ubuntu 26.04 (GNOME 50), portanto a tela preta ainda pode ocorrer.",
     "Novidades da versão 1.9.0",
     "Sincronização da área de transferência mais confiável: imagens sincronizadas sob demanda entre desktops, colagem de texto mais segura e novas tentativas automáticas em caso de falha.",
     "Integração com o KeyVault: escolha uma senha de host salva no KeyVault ao conectar a um host da rede local.",
@@ -480,6 +530,11 @@
     "Se o componente de desbloqueio remoto estiver em uso, o instalador poderá adiar a atualização dele. Se solicitado, reinicie o Windows quando for conveniente para concluir a atualização."
   ],
   "tr": [
+    "1.9.1 sürümündeki yenilikler",
+    "Linux Wayland ekran yakalama iyileştirildi: Wayland oturumları her zaman sistemin ekran paylaşımını kullanır ve yalnızca siyah ekran gösterebilen X11 yakalamaya artık geçmez.",
+    "Uzak görüntü gösterilemediğinde denetleyen cihaz artık nedeni belirtir: onay bekleniyor, reddedildi, süre doldu, sistem bileşenleri eksik veya yakalama başarısız. Yalnızca izlemeye izin verilirse görüntü yine de gösterilir.",
+    "1.9.1 sürümünü iki bilgisayara da yükleyin. Birinde eski sürüm kalırsa neden gösterilmeyebilir veya ekran siyah kalabilir.",
+    "Ubuntu 26.04 (GNOME 50) çalıştıran gerçek bir bilgisayarda henüz test edilmedi; siyah ekran yine de görülebilir.",
     "1.9.0 sürümündeki yenilikler",
     "Daha güvenilir pano eşitleme: görüntüler masaüstleri arasında isteğe bağlı eşitlenir, metin yapıştırma daha güvenilirdir ve başarısız aktarımlar otomatik yeniden denenir.",
     "KeyVault entegrasyonu: LAN ana bilgisayarına bağlanırken KeyVault'ta kayıtlı ana bilgisayar parolasını seçebilirsiniz.",
@@ -528,6 +583,11 @@
     "Uzaktan kilit açma bileşeni kullanımdaysa yükleyici bileşenin güncellemesini erteleyebilir. Yeniden başlatma uyarısı görürseniz güncellemeyi tamamlamak için uygun olduğunuzda Windows’u yeniden başlatın."
   ],
   "he": [
+    "מה חדש בגרסה 1.9.1",
+    "לכידת מסך משופרת ב-Linux Wayland: הפעלות Wayland משתמשות תמיד בשיתוף המסך של המערכת, ואינן עוברות עוד ללכידת X11 שעלולה הייתה להציג מסך שחור בלבד.",
+    "כאשר לא ניתן להציג את התמונה המרוחקת, המכשיר השולט מציג כעת את הסיבה: המתנה לאישור, סירוב, תום הזמן, רכיבי מערכת חסרים או כשל בלכידה. אם הותרה צפייה בלבד, התמונה עדיין מוצגת.",
+    "יש להתקין את גרסה 1.9.1 בשני המחשבים. אם באחד מהם נשארה גרסה ישנה, ייתכן שהסיבה לא תוצג או שהמסך יישאר שחור.",
+    "טרם נבדק במחשב אמיתי עם Ubuntu 26.04 (GNOME 50), ולכן ייתכן שהמסך השחור עדיין יופיע.",
     "מה חדש בגרסה 1.9.0",
     "סנכרון לוח עריכה אמין יותר: תמונות מסונכרנות לפי דרישה בין מחשבים, הדבקת טקסט אמינה יותר וכשלים מנוסים מחדש אוטומטית.",
     "שילוב KeyVault: בעת התחברות למארח ברשת המקומית אפשר לבחור סיסמת מארח שמורה מ-KeyVault.",
@@ -576,6 +636,11 @@
     "אם הרכיב לביטול נעילה מרחוק נמצא בשימוש, תוכנית ההתקנה יכולה לדחות את עדכונו. אם תתבקשו להפעיל מחדש את Windows, עשו זאת בזמן שנוח לכם כדי להשלים את העדכון."
   ],
   "vi": [
+    "Có gì mới trong 1.9.1",
+    "Cải thiện chụp màn hình trên Linux Wayland: phiên Wayland luôn dùng tính năng chia sẻ màn hình của hệ thống, không còn chuyển sang cách chụp X11 có thể chỉ cho màn hình đen.",
+    "Khi không hiện được hình từ xa, máy điều khiển sẽ báo lý do: đang chờ đồng ý, bị từ chối, hết thời gian chờ, thiếu thành phần hệ thống hoặc không chụp được. Nếu chỉ được phép xem, hình vẫn hiện.",
+    "Hãy cài 1.9.1 trên cả hai máy. Nếu một máy còn bản cũ, bạn có thể không thấy lý do hoặc màn hình vẫn đen.",
+    "Chưa thử trên máy thật chạy Ubuntu 26.04 (GNOME 50), nên màn hình đen vẫn có thể xảy ra.",
     "Có gì mới trong 1.9.0",
     "Đồng bộ clipboard ổn định hơn: đồng bộ ảnh giữa các máy tính khi cần, dán văn bản tin cậy hơn và tự động thử lại khi lỗi.",
     "Tích hợp KeyVault: chọn mật khẩu host đã lưu trong KeyVault khi kết nối tới host trong mạng LAN.",
@@ -624,6 +689,11 @@
     "Nếu thành phần mở khóa từ xa đang được sử dụng, trình cài đặt có thể hoãn cập nhật thành phần này. Nếu có thông báo yêu cầu khởi động lại, hãy khởi động lại Windows khi thuận tiện để hoàn tất cập nhật."
   ],
   "ar": [
+    "ما الجديد في 1.9.1",
+    "تحسين التقاط الشاشة في Linux Wayland: تستخدم جلسات Wayland دائمًا ميزة مشاركة الشاشة في النظام، ولم تعد تنتقل إلى التقاط X11 الذي قد يعرض شاشة سوداء فقط.",
+    "عند تعذّر عرض الصورة البعيدة، يوضّح جهاز التحكم السبب الآن: في انتظار الموافقة، أو تم الرفض، أو انتهت المهلة، أو مكونات النظام مفقودة، أو فشل الالتقاط. وإذا سُمح بالمشاهدة فقط، فستظل الصورة ظاهرة.",
+    "ثبّت الإصدار 1.9.1 على جهازي الكمبيوتر كليهما. إذا بقي أحدهما على إصدار أقدم، فقد لا يظهر السبب أو قد تبقى الشاشة سوداء.",
+    "لم يُختبر بعد على جهاز كمبيوتر حقيقي يعمل بنظام Ubuntu 26.04 (GNOME 50)، لذا قد تظل الشاشة السوداء تظهر.",
     "ما الجديد في 1.9.0",
     "مزامنة أكثر موثوقية للحافظة: تتم مزامنة الصور بين أجهزة الكمبيوتر عند الحاجة، ويصبح لصق النص أكثر موثوقية، وتُعاد محاولة عمليات النقل الفاشلة تلقائيًا.",
     "تكامل KeyVault: اختر كلمة مرور مضيف محفوظة في KeyVault عند الاتصال بمضيف على الشبكة المحلية.",

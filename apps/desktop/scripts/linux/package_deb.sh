@@ -23,9 +23,10 @@ ALSA_RUNTIME_DEP="libasound2 | libasound2t64"
 # Deepin's installer can loop on a required alternative when only FUSE 2 is
 # installed. Only clipboard file pasting needs a FUSE runtime and mount helper.
 FUSE_RUNTIME_RECOMMENDS="fuse3 (>= 3.2) | fuse (>= 2.9)"
-# Only the GNOME, KDE and wlroots backends can share the screen; the GTK one
-# cannot, so it must not satisfy this alternative.
-PORTAL_RUNTIME_RECOMMENDS="xdg-desktop-portal, xdg-desktop-portal-gnome | xdg-desktop-portal-kde | xdg-desktop-portal-wlr"
+# The GNOME, KDE and wlroots backends can share the screen, so they come first and
+# APT installs the GNOME one by default. The GTK one stays last: it only keeps APT
+# from adding a KDE backend to a system that already uses GTK, such as Xfce.
+PORTAL_RUNTIME_RECOMMENDS="xdg-desktop-portal, xdg-desktop-portal-gnome | xdg-desktop-portal-kde | xdg-desktop-portal-wlr | xdg-desktop-portal-gtk"
 # The capturer loads PipeWire at run time, so no shared library dependency is
 # detected. Ubuntu 24.04 renamed the package for 64-bit time_t.
 PIPEWIRE_RUNTIME_RECOMMENDS="libpipewire-0.3-0t64 | libpipewire-0.3-0, pipewire, wireplumber | pipewire-media-session"
